@@ -11,8 +11,8 @@
  * el checkout valida `Σ payments == total` (±0.01).
  *
  * La comisión de la terminal sale solo de la parte con tarjeta y la absorbe la
- * tienda. Si el par lleva Tarjeta, la venta se cobra a precio Normal (el socio
- * pierde su nivel, igual que con Tarjeta sola).
+ * tienda. El Mixto NO cambia el precio (Joel 2026-11-28): la tarjeta ahí solo es
+ * cómo se cobra. Solo la Tarjeta sola cobra Normal (`methodForcesNormalPrice`).
  */
 import type { TablePayment } from "./presalePayments"
 
@@ -78,7 +78,8 @@ export function capturedFieldLabel(pair: MixPair): string {
 
 /**
  * ¿El cobro pasa por terminal? Con Tarjeta sola o con un Mixto que la lleva.
- * Decide el precio socio (con tarjeta → Normal) y si se pide terminal.
+ * Decide si se pide terminal y si se enseña la comisión; NO el precio (eso es
+ * `methodForcesNormalPrice` en socioPrice.ts).
  */
 export function paysWithCard(method: string | undefined, pair: MixPair | undefined): boolean {
   if (method === "Tarjeta") return true

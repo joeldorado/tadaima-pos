@@ -99,7 +99,7 @@ import { LineGiftModal } from "@/components/sell/LineGiftModal";
 import { GIFT_COLOR } from "@/lib/giftLine";
 import { PromoPaymentAlertModal } from "@/components/sell/PromoPaymentAlertModal";
 import { withLineComment } from "@/lib/lineComment";
-import { repriceForSocio, repriceOnPaymentChange, socioBadge, socioOptionNote } from "@/lib/socioPrice";
+import { methodForcesNormalPrice, repriceForSocio, repriceOnPaymentChange, socioBadge, socioOptionNote } from "@/lib/socioPrice";
 import { buildMixedCheckout, buildSaleDirectItems, findMesaWithFolio, folioWrongStoreMessage, staleFolioError, unloadFolioFromMesa } from "@/lib/mixedCheckout";
 import { DISCOUNT_REASON_LABELS, SURCHARGE_REASON_LABELS } from "@/lib/discountReasons";
 import type { HistorialEntry } from "@/hooks/queries/useHistorial";
@@ -1874,7 +1874,7 @@ export function SellPage() {
   const addScanToCart = (product: Product, priceLevel: PriceLevel = "a"): void => {
     const mesaId = activeMesa.id;
     // Socio Tadaima sin tarjeta → el item entra con precio socio (b).
-    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !paysWithCard(activeMesa?.paymentMethod, activeMesa?.mixPair) && (product.price_b ?? 0) > 0) {
+    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !methodForcesNormalPrice(activeMesa?.paymentMethod) && (product.price_b ?? 0) > 0) {
       priceLevel = "b";
     }
     const exists = activeMesa.items.some(i => i.product.id === product.id);
@@ -1971,7 +1971,7 @@ export function SellPage() {
     // Socio Tadaima sin tarjeta → el item entra con precio socio (b), salvo que
     // el cajero haya forzado nivel mayorista (c/d/e) o el producto no tenga
     // precio socio configurado (price_b).
-    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !paysWithCard(activeMesa?.paymentMethod, activeMesa?.mixPair) && (product.price_b ?? 0) > 0) {
+    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !methodForcesNormalPrice(activeMesa?.paymentMethod) && (product.price_b ?? 0) > 0) {
       priceLevel = "b";
     }
     // Con Descuentos v2 el mismo producto puede vivir en 2+ líneas (split).
@@ -2202,18 +2202,18 @@ export function SellPage() {
           // el mismo par: al entrar a Mixto empieza vacío).
           transferAmount: stayMixto ? (m.transferAmount ?? "") : "",
           mixPair: pm === "Mixto" ? pair : undefined,
-          // Solo el socio activo se re-precia; un precio Socio puesto a mano se conserva.
-          items: withCard
-            ? repriceForSocio(m.items, "a")
-            : repriceOnPaymentChange(m.items, { socioEligible: !!m.customerSocioEligible, isPreventa: !!m.isPreventa }),
+          // Solo el socio activo se re-precia; un precio Socio puesto a mano se
+          // conserva. Mixto (con o sin tarjeta) no fuerza Normal: solo la Tarjeta sola.
+          items: repriceOnPaymentChange(m.items, { socioEligible: !!m.customerSocioEligible, isPreventa: !!m.isPreventa }),
         };
       });
     }
   };
 
   /**
-   * Elige los dos métodos del Mixto (2026-11-28). Con tarjeta: precio Normal
-   * (el socio lo pierde, igual que con Tarjeta sola) y se pide la terminal.
+   * Elige los dos métodos del Mixto (2026-11-28). Con tarjeta se pide la
+   * terminal. El precio NO cambia: en Mixto la tarjeta solo es cómo se cobra
+   * (Joel 2026-11-28); la Tarjeta sola sigue cobrando Normal.
    */
   const setMixPair = (pair: MixPair) => {
     const current = normalizeMixPair(activeMesa?.mixPair);
@@ -2228,16 +2228,8 @@ export function SellPage() {
       mixPair: pair,
       transferAmount: "",
       selectedTerminalId: withCard ? m.selectedTerminalId : undefined,
-      items: withCard
-        ? repriceForSocio(m.items, "a")
-        : repriceOnPaymentChange(m.items, { socioEligible: !!m.customerSocioEligible, isPreventa: !!m.isPreventa }),
     }));
-    if (withCard) {
-      if (!activeMesa?.selectedTerminalId) openTerminalModal("Mixto");
-      if (activeMesa?.customerSocioEligible) {
-        toast.info("Con tarjeta se cobra precio normal (la tienda absorbe la comisión).", { duration: 4000 });
-      }
-    }
+    if (withCard && !activeMesa?.selectedTerminalId) openTerminalModal("Mixto");
   };
 
   // Check de favorito en el menú de método: uno solo; tocar el actual lo quita.
@@ -2259,11 +2251,7 @@ export function SellPage() {
     const wasSocio = !!activeMesa?.customerSocioEligible;
     // Terminal de la parte con tarjeta de un Mixto: el método se queda en Mixto.
     if (terminalFor === "Mixto" && activeMesa?.paymentMethod === "Mixto") {
-      updMesa(activeMesa.id, m => ({
-        ...m,
-        selectedTerminalId: terminalId,
-        items: repriceForSocio(m.items, "a"),
-      }));
+      updMesa(activeMesa.id, m => ({ ...m, selectedTerminalId: terminalId }));
       setShowTerminalModal(false);
       return;
     }
@@ -2335,7 +2323,7 @@ export function SellPage() {
       isNewCustomer: false,
       // Socio Tadaima ACTIVO → precio socio (salvo tarjeta o preventa). Socio
       // inactivo entra a precio normal; el cajero puede ponerle Socio a mano.
-      items: repriceForSocio(m.items, (eligible && !paysWithCard(m.paymentMethod, m.mixPair) && !m.isPreventa) ? "b" : "a"),
+      items: repriceForSocio(m.items, (eligible && !methodForcesNormalPrice(m.paymentMethod) && !m.isPreventa) ? "b" : "a"),
     }));
     setCustomerSearch(c.name);
     setShowCustDrop(false);
@@ -6944,7 +6932,7 @@ export function SellPage() {
                           // mano), tarjeta (gris, la tienda absorbe comisión), activo (ámbar).
                           const { tone, label } = socioBadge({
                             eligible: !!activeMesa?.customerSocioEligible,
-                            isTarjeta: isCardPay,
+                            isTarjeta: methodForcesNormalPrice(activeMesa?.paymentMethod),
                             hasManualSocio: activeMesa.items.some(i =>
                               i.priceLevel === "b" && !i.isFromPreSale && i.sellingCatalogId == null && !i.isGift),
                           });

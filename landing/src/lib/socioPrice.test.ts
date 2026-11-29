@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { repriceForSocio, repriceOnPaymentChange, socioBadge, socioOptionNote } from "./socioPrice";
+import { methodForcesNormalPrice, repriceForSocio, repriceOnPaymentChange, socioBadge, socioOptionNote } from "./socioPrice";
 import type { PriceLevel } from "@/types/pos";
 
 const line = (priceLevel: PriceLevel, price_b: number | null = 90) => ({ id: priceLevel, priceLevel, product: { price_b } });
@@ -65,5 +65,15 @@ describe("socioOptionNote — texto de la opción Socio en el selector", () => {
     expect(socioOptionNote("b", { isSocio: true, eligible: true })).toBe("");
     expect(socioOptionNote("b", { isSocio: false, eligible: false })).toBe("");
     expect(socioOptionNote("a", { isSocio: true, eligible: false })).toBe("");
+  });
+});
+
+describe("methodForcesNormalPrice", () => {
+  it("solo la Tarjeta sola cobra Normal; el Mixto (aunque lleve tarjeta) conserva el precio", () => {
+    expect(methodForcesNormalPrice("Tarjeta")).toBe(true);
+    expect(methodForcesNormalPrice("Mixto")).toBe(false);
+    expect(methodForcesNormalPrice("Efectivo")).toBe(false);
+    expect(methodForcesNormalPrice("Transferencia")).toBe(false);
+    expect(methodForcesNormalPrice(undefined)).toBe(false);
   });
 });

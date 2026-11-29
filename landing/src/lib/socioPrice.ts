@@ -41,6 +41,15 @@ export function repriceOnPaymentChange<L extends SocioLine>(
   return repriceForSocio(items, mesa.isPreventa ? "a" : "b");
 }
 
+/**
+ * ¿El método obliga a precio Normal? Solo la Tarjeta SOLA (la tienda absorbe la
+ * comisión). Un Mixto con tarjeta conserva el precio de la venta (decisión de
+ * Joel 2026-11-28): la tarjeta ahí solo cambia cómo se cobra, no el precio.
+ */
+export function methodForcesNormalPrice(method: string | undefined): boolean {
+  return method === "Tarjeta";
+}
+
 export type SocioBadgeTone = "inactive" | "card" | "active";
 
 /** Etiqueta bajo el nombre del cliente cuando es socio Tadaima. */
