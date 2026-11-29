@@ -4,6 +4,18 @@
 
 ---
 
+### Sesión 2026-11-28 (c) — El Mixto con tarjeta conserva el precio (PR #126) — rev tadaima-00177-paq
+
+**Origen:** Joel corrigió su decisión del PR #123: en un Mixto la tarjeta solo cambia cómo se cobra, no el precio.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00175-mar`. **Sin migración.** Al regresar, un Mixto con tarjeta vuelve a cobrar toda la venta a precio Normal.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00175-mar=100 --project tadaimapos --region us-east1`
+
+- **Regla:** Mixto (cualquier par) no toca el precio: un socio conserva su precio Socio. Solo la **Tarjeta sola** cobra Normal, como siempre. Terminal y comisión sin cambio (solo de la parte con tarjeta).
+- **Dónde:** `methodForcesNormalPrice` en `landing/src/lib/socioPrice.ts` (con test); SellPage lo usa al agregar/escanear, al elegir cliente y en la etiqueta. Elegir par o terminal del Mixto ya no re-precia. Backend sin cambio.
+- **Validación:** vitest 1074 ✓; type-check sin errores nuevos; Caja local cambiando pares sin errores. Candidato y dominio: `/`, `/caja`, `/tadaimaus/` 200, API 401 sin token, sin errores en logs.
+- **En prod 2026-11-28 (Tijuana).**
+
 ### Sesión 2026-11-28 (b) — Reporte del Día parte la venta Mixta con tarjeta (PR #125) — rev tadaima-00175-mar
 
 **Origen:** revisando si los reportes cuadran con el Mixto con tarjeta (sesión de arriba).
