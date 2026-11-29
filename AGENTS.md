@@ -164,9 +164,10 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   Efectivo + Tarjeta o Tarjeta + Transferencia, en ventas, preventas y «Corregir pago». Caja
   captura UN monto (la tarjeta si va en el par, si no la transferencia) y el otro método es el
   resto; el efectivo siempre es el resto y conserva su cálculo de cambio. La terminal va solo en el
-  renglón de tarjeta y la comisión sale **solo de la parte con tarjeta**. Si el par lleva Tarjeta,
-  toda la venta va a precio **Normal** (el socio lo pierde, igual que con Tarjeta sola), y producto
-  y promo deben aceptar los dos lados. El Reporte del Día parte esa venta
+  renglón de tarjeta y la comisión sale **solo de la parte con tarjeta**. El Mixto **no cambia el
+  precio** (Joel 2026-11-28, corrigió su primera decisión): un socio conserva su precio aunque una
+  parte vaya con tarjeta; solo la Tarjeta sola cobra Normal (`methodForcesNormalPrice` en
+  `landing/src/lib/socioPrice.ts`). Producto y promo deben aceptar los dos lados. El Reporte del Día parte esa venta
   entre «Ventas normales» y «Ventas con tarjeta» proporcional a lo pagado con tarjeta, con toda la comisión
   en la tabla Tarjeta, igual que el Excel de Reportes (`cardShareOf` en `landing/src/lib/dailyCorte.ts`,
   2026-11-28). Una venta solo con tarjeta o sin tarjeta queda entera como siempre. Lógica en `landing/src/lib/mixedPayment.ts`; candados del servidor en

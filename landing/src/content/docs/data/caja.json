@@ -187,7 +187,7 @@
               },
               {
                 "title": "Elige el par",
-                "detail": "Si el par lleva Tarjeta, elige la terminal (el botón “Elegir terminal” parpadea hasta que la eliges). Con tarjeta toda la venta va a precio Normal, también para socios, y la comisión es solo de la parte con tarjeta."
+                "detail": "Si el par lleva Tarjeta, elige la terminal (el botón “Elegir terminal” parpadea hasta que la eliges). El precio no cambia (un socio conserva su precio) y la comisión es solo de la parte con tarjeta. Solo el método Tarjeta solo cobra precio Normal."
               },
               {
                 "title": "Captura un solo monto",
