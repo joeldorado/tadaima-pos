@@ -34,6 +34,7 @@ export interface CorteSale extends SaleAmounts {
   created_at: string;
   commission_amount?: number | null;
   items?: readonly CorteSaleItem[] | null;
+  payments?: readonly { amount: number | string; payment_method?: { name?: string | null } | null }[] | null;
 }
 
 /** Fila de producto en el corte del gerente (tablas 1, 2, 4 y 5). */
@@ -61,9 +62,38 @@ export interface AccSaleItemsOptions {
   withComision?: boolean;
   /** Fecha de negocio (YYYY-MM-DD) de la venta. */
   fechaOf: (sale: CorteSale) => string;
+  /**
+   * Parte de la venta que va a ESTA tabla (0–1, default 1). Una venta Mixta
+   * con tarjeta (2026-11-28) se parte entre «normales» y «tarjeta» según lo
+   * pagado con tarjeta (`cardShareOf`), igual que el Excel de Reportes:
+   * multiplica piezas, venta y costo. La comisión no: va completa a la tabla
+   * Tarjeta.
+   */
+  shareOf?: (sale: CorteSale) => number;
+}
+
+const isCardName = (name: string | null | undefined): boolean => {
+  const n = (name ?? "").toLowerCase();
+  return n.includes("tarjeta") || n.includes("card");
+};
+
+/**
+ * Proporción de la venta pagada con tarjeta (0–1). Sin pagos = 0. Una venta
+ * solo con tarjeta = 1 y sin tarjeta = 0, así esas quedan igual que antes del
+ * Mixto con tarjeta.
+ */
+export function cardShareOf(sale: Pick<CorteSale, "payments">): number {
+  const payments = sale.payments ?? [];
+  const paid = payments.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+  if (paid <= 0) {
+    return payments.some(p => isCardName(p.payment_method?.name)) ? 1 : 0;
+  }
+  const card = payments.reduce((a, p) => a + (isCardName(p.payment_method?.name) ? Number(p.amount) || 0 : 0), 0);
+  return Math.min(1, Math.max(0, card / paid));
 }
 
 const cents = (n: number): number => Math.round(n * 100);
+const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 export function sortCorteRows(rows: readonly CorteProdRow[]): CorteProdRow[] {
   return [...rows].sort(
@@ -84,6 +114,7 @@ export function accSaleItems(sales: readonly CorteSale[], opts: AccSaleItemsOpti
     const netos = items.map(it => (it.is_gift ? 0 : saleItemRevenue(sale, it)));
     const saleVenta = netos.reduce((a, n) => a + n, 0);
     const saleComision = opts.withComision ? Number(sale.commission_amount ?? 0) : 0;
+    const share = opts.shareOf ? opts.shareOf(sale) : 1;
     items.forEach((it, idx) => {
       const isGift = Boolean(it.is_gift);
       const baseName = it.product?.name ?? it.product_name ?? `#${it.product_id}`;
@@ -105,10 +136,11 @@ export function accSaleItems(sales: readonly CorteSale[], opts: AccSaleItemsOpti
         : (idx === 0 ? saleComision : 0);
       map.set(key, {
         ...prev,
-        cantidad: prev.cantidad + qty,
-        venta: prev.venta + venta,
+        // Piezas a 2 decimales: una venta partida deja fracciones (0.67).
+        cantidad: round2(prev.cantidad + qty * share),
+        venta: prev.venta + venta * share,
         comision: prev.comision + comision,
-        ...(unitCost != null ? { costo: prev.costo + unitCost * qty, tieneCosto: true } : {}),
+        ...(unitCost != null ? { costo: prev.costo + unitCost * qty * share, tieneCosto: true } : {}),
       });
     });
   });

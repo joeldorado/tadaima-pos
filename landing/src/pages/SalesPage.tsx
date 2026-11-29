@@ -33,7 +33,7 @@ import { discountPct } from "@/lib/promo";
 import { DISCOUNT_REASON_LABELS, SURCHARGE_REASON_LABELS } from "@/lib/discountReasons";
 import { finalPriceLine } from "@/lib/ticketLines";
 import { saleItemRevenue } from "@/lib/saleItemNet";
-import { accSaleItems, sortCorteRows, type CorteProdRow } from "@/lib/dailyCorte";
+import { accSaleItems, cardShareOf, sortCorteRows, type CorteProdRow } from "@/lib/dailyCorte";
 import { normalizeSalesQuery, saleItemMatchesQuery, saleItemSearchTerms } from "@/lib/salesSearch";
 import { normalizeSearchText } from "@/lib/customerSearch";
 import { CancelTicketModal } from "@/components/cancel/CancelTicketModal";
@@ -2709,14 +2709,12 @@ export function SalesPage() {
     // Reemplaza el resumen ejecutivo: el gerente trabaja por producto, no por
     // ticket/folio. Cada tabla agrupa por nombre de producto y acumula.
     //
-    // Tabla 1 vs 2: una venta REGULAR entera cae en "tarjeta" si ALGÚN
-    // payment.payment_method.name contiene "tarjeta"/"card" (case-insensitive);
-    // si no, cae en "normales". No se parte la venta entre métodos.
-    const isCardSale = (s: SaleDetail): boolean =>
-      (s.payments ?? []).some(p => {
-        const n = (p.payment_method?.name ?? "").toLowerCase();
-        return n.includes("tarjeta") || n.includes("card");
-      });
+    // Tabla 1 vs 2: una venta REGULAR va a "tarjeta" en la parte pagada con
+    // tarjeta ("tarjeta"/"card" en el nombre del método) y a "normales" en el
+    // resto (`cardShareOf`). Solo una venta Mixta con tarjeta (2026-11-28) se
+    // parte, proporcional a lo pagado, igual que el Excel de Reportes; una venta
+    // solo con tarjeta o sin tarjeta queda entera como siempre. Así la tabla
+    // Tarjeta cuadra con «Comisión = Venta × % terminal».
 
     // Acumulador por producto con venta/costo/utilidad (+comisión en Tarjeta).
     // Ventas regulares → `accSaleItems` (lib/dailyCorte.ts): venta = lo
@@ -2765,8 +2763,16 @@ export function SalesPage() {
 
     // Tablas 1 y 2: ventas regulares (excluye preventas, ya separadas).
     // Tarjeta lleva la comisión repartida por fila (withComision).
-    const ventasNormalesRows = accSaleItems(filteredSales.filter(s => !isCardSale(s) && s.status !== "returned"), { fechaOf: fechaOfSale });
-    const ventasTarjetaRows  = accSaleItems(filteredSales.filter(s => isCardSale(s) && s.status !== "returned"), { fechaOf: fechaOfSale, withComision: true });
+    const vigentes = filteredSales.filter(s => s.status !== "returned");
+    const ventasNormalesRows = accSaleItems(vigentes.filter(s => cardShareOf(s) < 1), {
+      fechaOf: fechaOfSale,
+      shareOf: s => 1 - cardShareOf(s),
+    });
+    const ventasTarjetaRows  = accSaleItems(vigentes.filter(s => cardShareOf(s) > 0), {
+      fechaOf: fechaOfSale,
+      withComision: true,
+      shareOf: s => cardShareOf(s),
+    });
 
     // Tabla 3: Abonos preventa (status pending | ready). Se agrupa por PRODUCTO.
     // Decisión sobre el reparto del `paid_amount` (anticipo) del folio:
@@ -2812,7 +2818,7 @@ export function SalesPage() {
     const vencidasRows     = accPreSaleItems(preSaleOrders.filter(p => p.status === "expired"));
 
     const sumCorte = (rows: ProdCorte[]) => ({
-      cantidad: rows.reduce((a, r) => a + r.cantidad, 0),
+      cantidad: Math.round(rows.reduce((a, r) => a + r.cantidad, 0) * 100) / 100,
       venta:    rows.reduce((a, r) => a + r.venta, 0),
       costo:    rows.reduce((a, r) => a + r.costo, 0),
       comision: rows.reduce((a, r) => a + r.comision, 0),
