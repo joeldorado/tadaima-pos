@@ -18,6 +18,7 @@ use App\Models\Sale;
 use App\Models\SaleCancellation;
 use App\Models\SaleItem;
 use App\Models\Store;
+use App\Models\Terminal;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\SaleCancellationService;
@@ -347,5 +348,66 @@ class MixedPaymentCancellationTest extends TestCase
         );
 
         $this->assertEquals(240.0, (float) $this->cashReportRow()['expected_cash']);
+    }
+
+    // ─────────── Mixto con tarjeta (cualquier par, 2026-11-28) ───────────
+
+    public function test_checkout_efectivo_mas_tarjeta_comision_solo_de_la_tarjeta_y_cancelar_saca_solo_efectivo(): void
+    {
+        $card     = PaymentMethod::create(['name' => 'Tarjeta Débito', 'active' => true]);
+        $terminal = Terminal::create(['store_id' => $this->store->id, 'name' => 'Clip', 'commission_percent' => 4, 'active' => true]);
+        $product  = Product::create([
+            'company_id'   => $this->company->id,
+            'name'         => 'Checkout Mixto Tarjeta',
+            'sku'          => 'CHK-MIX-T',
+            'active'       => true,
+            'product_type' => Product::TYPE_PRODUCT,
+        ]);
+        $product->price()->create(['price_1' => 100.0]);
+        $product->paymentMethod()->create(['allow_cash' => true, 'allow_card' => true]);
+        Inventory::create(['product_id' => $product->id, 'warehouse_id' => $this->warehouse->id, 'quantity' => 10]);
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/v1/sales', [
+                'store_id'            => $this->store->id,
+                'register_session_id' => $this->session->id,
+                'items'               => [['product_id' => $product->id, 'quantity' => 5, 'price' => 100.0]],
+                'payments'            => [
+                    ['payment_method_id' => $this->cash->id, 'amount' => 200.0],
+                    ['payment_method_id' => $card->id, 'amount' => 300.0, 'terminal_id' => $terminal->id],
+                ],
+                'cash_received'       => 200.0,
+                'change_amount'       => 0.0,
+            ])
+            ->assertCreated();
+
+        $sale = Sale::latest('id')->first();
+        $this->assertEquals(12.0, (float) $sale->commission_amount, '4% de los $300 con tarjeta, no del total');
+        $this->assertEquals(0.0, (float) $sale->payments()->where('payment_method_id', $this->cash->id)->value('commission_amount'));
+        $this->assertEquals(200.0, (float) $this->cashReportRow()['expected_cash'], 'el corte solo espera el efectivo');
+
+        $cancellation = $this->service->cancelSale($sale, [], SaleCancellation::REASON_CLIENTE_DEVUELVE, null, $this->admin, $this->session->id);
+        $this->assertEquals(200.0, $this->cashMovementAmount($cancellation), 'del cajón sale solo el efectivo; la tarjeta se devuelve en la terminal');
+        $this->assertEquals(0.0, (float) $this->cashReportRow()['expected_cash']);
+    }
+
+    public function test_filtro_mixto_incluye_tarjeta_mas_transferencia(): void
+    {
+        $card    = PaymentMethod::create(['name' => 'Tarjeta Crédito', 'active' => true]);
+        $mixed   = $this->makeSaleWithPayments([[$card, 300.0], [$this->transfer, 200.0]]);
+        $single  = $this->makeSaleWithPayments([[$card, 500.0]]);
+        $debito  = PaymentMethod::create(['name' => 'Tarjeta Débito', 'active' => true]);
+        $twoCards = $this->makeSaleWithPayments([[$card, 300.0], [$debito, 200.0]]);
+
+        $ids = collect(
+            $this->actingAs($this->admin)
+                ->getJson('/api/v1/sales?payment_method_filter=mixto')
+                ->assertOk()
+                ->json('data.data')
+        )->pluck('id');
+
+        $this->assertTrue($ids->contains($mixed->id), 'Tarjeta + Transferencia es Mixto');
+        $this->assertFalse($ids->contains($single->id));
+        $this->assertFalse($ids->contains($twoCards->id), 'Débito + Crédito es un solo tipo (tarjeta), como en el front');
     }
 }

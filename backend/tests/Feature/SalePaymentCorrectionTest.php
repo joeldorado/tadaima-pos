@@ -265,13 +265,44 @@ class SalePaymentCorrectionTest extends TestCase
         $this->assertNull(Payment::where('sale_id', $sale->id)->whereNotNull('terminal_id')->first());
     }
 
+    public function test_mixto_efectivo_mas_tarjeta_cobra_comision_solo_de_la_tarjeta(): void
+    {
+        $sale = $this->cashSale();
+
+        $this->correct($this->cajero1, $sale, [
+            ['payment_method_id' => $this->cash->id, 'amount' => 300.0],
+            ['payment_method_id' => $this->card->id, 'amount' => 200.0, 'terminal_id' => $this->terminal->id],
+        ])->assertOk();
+
+        $sale->refresh();
+        $card = Payment::where('sale_id', $sale->id)->where('payment_method_id', $this->card->id)->sole();
+        $expected = round(200.0 * (float) $this->terminal->commission_percent / 100, 2);
+        $this->assertEquals($expected, $card->commission_amount);
+        $this->assertEquals($expected, $sale->commission_amount);
+        $this->assertEquals(300.0, $sale->cash_received);
+    }
+
+    public function test_mixto_tarjeta_mas_transferencia(): void
+    {
+        $sale = $this->cashSale();
+
+        $this->correct($this->cajero1, $sale, [
+            ['payment_method_id' => $this->card->id, 'amount' => 350.0, 'terminal_id' => $this->terminal->id],
+            ['payment_method_id' => $this->transfer->id, 'amount' => 150.0],
+        ])->assertOk();
+
+        $sale->refresh();
+        $this->assertNull($sale->cash_received);
+        $this->assertSame(2, Payment::where('sale_id', $sale->id)->count());
+    }
+
     public function test_formas_no_permitidas(): void
     {
         $sale    = $this->cashSale();
         $dollars = PaymentMethod::create(['name' => 'Dólares', 'active' => true]);
 
         $shapes = [
-            [['payment_method_id' => $this->card->id, 'amount' => 250.0, 'terminal_id' => $this->terminal->id], ['payment_method_id' => $this->cash->id, 'amount' => 250.0]],
+            [['payment_method_id' => $dollars->id, 'amount' => 250.0], ['payment_method_id' => $this->transfer->id, 'amount' => 250.0]],
             [['payment_method_id' => $this->transfer->id, 'amount' => 250.0], ['payment_method_id' => $this->transfer->id, 'amount' => 250.0]],
             [['payment_method_id' => $dollars->id, 'amount' => 500.0]],
             [['payment_method_id' => $this->cash->id, 'amount' => 100.0], ['payment_method_id' => $this->transfer->id, 'amount' => 200.0], ['payment_method_id' => $this->transfer->id, 'amount' => 200.0]],

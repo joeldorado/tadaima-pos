@@ -49,12 +49,16 @@ const KEY_SEP = "|";
  * Arma el aviso, o `null` si ninguna línea está bloqueada por su promo.
  * La restricción de una promo es efectivo-o-tarjeta: si el método actual es
  * Tarjeta la promo es solo efectivo, y con cualquier otro es solo tarjeta.
+ * Un Mixto con tarjeta toca los dos lados: ahí quien llama dice cuál conserva
+ * la promo (`keepMethodOverride`).
  */
 export function buildPromoPaymentAlert(
   mesaId: string | number,
   method: string,
   blocked: readonly PromoBlockedLine[],
   lines: readonly PromoCalcLine[],
+  /** Método que conserva la promo cuando el actual toca los dos lados (Mixto con tarjeta). */
+  keepMethodOverride?: PromoKeepMethod,
 ): PromoPaymentAlert | null {
   const first = blocked[0];
   if (!first) return null;
@@ -68,7 +72,7 @@ export function buildPromoPaymentAlert(
   return {
     key: [mesaId, method, promoIds.join(",")].join(KEY_SEP),
     currentMethod: method,
-    keepMethod: method === "Tarjeta" ? "Efectivo" : "Tarjeta",
+    keepMethod: keepMethodOverride ?? (method === "Tarjeta" ? "Efectivo" : "Tarjeta"),
     promoName: first.promoName,
     productName: first.productName,
     extraLines: blocked.length - 1,

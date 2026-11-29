@@ -681,7 +681,8 @@ export interface Sale {
  */
 /**
  * Un pago de un cobro de preventa (2026-11-23, autorizado por Pier): Tarjeta con
- * su terminal o una de las dos partes de un Mixto (efectivo + transferencia).
+ * su terminal o una de las dos partes de un Mixto (cualquier par de efectivo,
+ * tarjeta y transferencia desde 2026-11-28; la terminal solo en la tarjeta).
  */
 export interface PreSalePaymentInput {
   amount: number

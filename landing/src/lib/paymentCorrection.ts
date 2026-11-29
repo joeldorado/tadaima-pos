@@ -6,11 +6,21 @@
  * - Cualquier rol mientras la caja donde se cobró siga abierta; con el corte
  *   cerrado, solo admin.
  * - Solo ventas vigentes y sin cancelaciones.
- * - Un método (Efectivo / Tarjeta / Transferencia) o Mixto = Efectivo +
- *   Transferencia; misma suma; tarjeta con terminal; sin dólares.
+ * - Un método (Efectivo / Tarjeta / Transferencia) o Mixto = dos de ellos
+ *   (cualquier par desde 2026-11-28); misma suma; tarjeta con terminal; sin
+ *   dólares.
  */
 import type { SaleDetail } from "@tadaima/api";
-import { computeMixedSplit } from "@/lib/mixedPayment";
+import {
+  capturedFieldLabel,
+  computeMixedSplit,
+  mixedPayments,
+  mixHasCard,
+  mixHasCash,
+  normalizeMixPair,
+  type MixMethod,
+  type MixPair,
+} from "@/lib/mixedPayment";
 
 /** Mismos ids que manda el cobro de Caja (SellPage, PM_IDS). */
 export const PAYMENT_METHOD_IDS = { efectivo: 1, tarjeta: 2, transferencia: 4 } as const;
@@ -58,8 +68,23 @@ export function currentCorrectionMethod(sale: SalePayments): CorrectionMethod | 
   if (kinds.length === 1 && (kinds[0] === "efectivo" || kinds[0] === "tarjeta" || kinds[0] === "transferencia")) {
     return kinds[0];
   }
-  if (kinds.length === 2 && kinds[0] === "efectivo" && kinds[1] === "transferencia") return "mixto";
+  if (currentMixPair(sale) !== null) return "mixto";
   return null;
+}
+
+const KIND_TO_MIX: Partial<Record<PaymentKind, MixMethod>> = {
+  efectivo: "Efectivo",
+  tarjeta: "Tarjeta",
+  transferencia: "Transferencia",
+};
+
+/** Par del Mixto actual (null si la venta no es Mixto de efectivo/tarjeta/transferencia). */
+export function currentMixPair(sale: SalePayments): MixPair | null {
+  const kinds = [...new Set((sale.payments ?? []).map(p => classifyMethodName(p.payment_method?.name)))];
+  if (kinds.length !== 2) return null;
+  const methods = kinds.map(k => KIND_TO_MIX[k]);
+  if (methods.some(m => m === undefined)) return null;
+  return normalizeMixPair(methods);
 }
 
 export interface CorrectionGateInput {
@@ -103,8 +128,10 @@ export interface CorrectionDraft {
   /** Lo cobrado (Σ pagos actuales). */
   total: number;
   terminalId: number | null;
-  /** Mixto: monto por transferencia como lo teclean. */
-  transferStr: string;
+  /** Mixto: qué dos métodos. */
+  mixPair: MixPair;
+  /** Mixto: monto capturado (tarjeta o transferencia) como lo teclean. */
+  mixAmountStr: string;
   /** ¿la venta se cobró con dólares? */
   hasUsd: boolean;
   current: SalePayments;
@@ -114,8 +141,19 @@ export type CorrectionResult =
   | { ok: true; payments: CorrectionPayment[] }
   | { ok: false; error: string };
 
+/** Si ya era tarjeta se conserva su método (Débito/Crédito); si no, el de Caja. */
+function cardMethodId(current: SalePayments): number {
+  const currentCard = (current.payments ?? []).find(p => classifyMethodName(p.payment_method?.name) === "tarjeta");
+  return currentCard?.payment_method_id ?? PAYMENT_METHOD_IDS.tarjeta;
+}
+
+/** ¿El método elegido pide terminal? Tarjeta sola o un Mixto que la lleva. */
+export function correctionNeedsTerminal(method: CorrectionMethod, mixPair: MixPair): boolean {
+  return method === "tarjeta" || (method === "mixto" && mixHasCard(mixPair));
+}
+
 function paymentsFor(draft: CorrectionDraft): CorrectionResult {
-  const { method, total, terminalId, transferStr } = draft;
+  const { method, total, terminalId, mixAmountStr } = draft;
   switch (method) {
     case "efectivo":
       return { ok: true, payments: [{ payment_method_id: PAYMENT_METHOD_IDS.efectivo, amount: total }] };
@@ -123,21 +161,21 @@ function paymentsFor(draft: CorrectionDraft): CorrectionResult {
       return { ok: true, payments: [{ payment_method_id: PAYMENT_METHOD_IDS.transferencia, amount: total }] };
     case "tarjeta": {
       if (terminalId == null) return { ok: false, error: "Elige la terminal con la que se cobró." };
-      // Si ya era tarjeta (solo cambia la terminal) se conserva su método
-      // (Débito/Crédito); si no, el de Caja.
-      const currentCard = (draft.current.payments ?? []).find(p => classifyMethodName(p.payment_method?.name) === "tarjeta");
-      const methodId = currentCard?.payment_method_id ?? PAYMENT_METHOD_IDS.tarjeta;
-      return { ok: true, payments: [{ payment_method_id: methodId, amount: total, terminal_id: terminalId }] };
+      return { ok: true, payments: [{ payment_method_id: cardMethodId(draft.current), amount: total, terminal_id: terminalId }] };
     }
     case "mixto": {
-      const split = computeMixedSplit(total, transferStr);
-      if (!split.valid) return { ok: false, error: "Captura cuánto fue por transferencia (menos que el total)." };
+      const pair = draft.mixPair;
+      const split = computeMixedSplit(total, mixAmountStr);
+      if (!split.valid) {
+        return { ok: false, error: `Captura el ${capturedFieldLabel(pair).toLowerCase()} (menos que el total).` };
+      }
+      if (mixHasCard(pair) && terminalId == null) return { ok: false, error: "Elige la terminal con la que se cobró." };
+      const card = cardMethodId(draft.current);
       return {
         ok: true,
-        payments: [
-          { payment_method_id: PAYMENT_METHOD_IDS.efectivo, amount: split.cashPortion },
-          { payment_method_id: PAYMENT_METHOD_IDS.transferencia, amount: split.transfer },
-        ],
+        payments: mixedPayments(pair, split, terminalId ?? undefined).map(p =>
+          p.payment_method_id === PAYMENT_METHOD_IDS.tarjeta ? { ...p, payment_method_id: card } : p,
+        ),
       };
     }
   }
@@ -145,7 +183,7 @@ function paymentsFor(draft: CorrectionDraft): CorrectionResult {
 
 /** Arma el body de PUT /sales/{id}/payments o explica por qué no se puede. */
 export function buildCorrectionPayload(draft: CorrectionDraft): CorrectionResult {
-  const usesCash = draft.method === "efectivo" || draft.method === "mixto";
+  const usesCash = draft.method === "efectivo" || (draft.method === "mixto" && mixHasCash(draft.mixPair));
   if (draft.hasUsd && usesCash) {
     return { ok: false, error: "Se cobró con dólares: solo se puede corregir a Tarjeta o Transferencia." };
   }

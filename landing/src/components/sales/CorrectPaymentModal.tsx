@@ -7,11 +7,22 @@ import { useTerminalsQuery } from '@/hooks/queries/useTerminals'
 import { invalidateAfterSale } from '@/lib/optimisticSale'
 import { buildPaymentSummary } from '@/lib/paymentSummary'
 import {
+  DEFAULT_MIX_PAIR,
+  MIX_PAIRS,
+  capturedFieldLabel,
+  mixPairLabel,
+  restMethodOf,
+  sameMixPair,
+  type MixPair,
+} from '@/lib/mixedPayment'
+import {
   buildCorrectionPayload,
   canCorrectPayment,
   cashAfter,
   cashPortion,
+  correctionNeedsTerminal,
   currentCorrectionMethod,
+  currentMixPair,
   MIN_REASON_LENGTH,
   paymentsTotal,
   type CorrectionMethod,
@@ -52,19 +63,21 @@ export function CorrectPaymentModal({ sale, isAdmin, activeSessionId, onClose, o
     return current === 'tarjeta' ? 'efectivo' : 'tarjeta'
   })
   const [terminalId, setTerminalId] = useState<number | null>(null)
-  const [transferStr, setTransferStr] = useState('')
+  const [mixPair, setMixPair] = useState<MixPair>(() => currentMixPair(sale) ?? DEFAULT_MIX_PAIR)
+  const [mixAmountStr, setMixAmountStr] = useState('')
+  const needsTerminal = correctionNeedsTerminal(method, mixPair)
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   const terminalsQuery = useTerminalsQuery(
     { ...(sale.store_id != null ? { store_id: sale.store_id } : {}), active: true },
-    { enabled: method === 'tarjeta' },
+    { enabled: needsTerminal },
   )
   const terminals = terminalsQuery.data ?? []
 
   const result = useMemo(() => buildCorrectionPayload({
-    method, total, terminalId, transferStr, hasUsd: summary.hasUsd, current: sale,
-  }), [method, total, terminalId, transferStr, summary.hasUsd, sale])
+    method, total, terminalId, mixPair, mixAmountStr, hasUsd: summary.hasUsd, current: sale,
+  }), [method, total, terminalId, mixPair, mixAmountStr, summary.hasUsd, sale])
 
   const cashBefore = cashPortion(sale)
   const cashNow = result.ok ? cashAfter(result.payments) : null
@@ -168,7 +181,44 @@ export function CorrectPaymentModal({ sale, isAdmin, activeSessionId, onClose, o
                 </div>
               </div>
 
-              {method === 'tarjeta' && (
+              {method === 'mixto' && (
+                <>
+                  <div className="grid grid-cols-1 gap-2" role="radiogroup" aria-label="Métodos del pago Mixto">
+                    {MIX_PAIRS.map(p => {
+                      const active = sameMixPair(p, mixPair)
+                      return (
+                        <button
+                          key={mixPairLabel(p)}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => { setMixPair(p); setMixAmountStr('') }}
+                          className="rounded-xl py-2 text-xs font-black transition-colors"
+                          style={{
+                            background: active ? 'rgba(59,130,246,0.18)' : 'var(--td-card-bg)',
+                            border: `1px solid ${active ? 'rgba(59,130,246,0.6)' : 'var(--td-card-border)'}`,
+                            color: active ? '#93c5fd' : 'var(--td-text-md)',
+                          }}
+                        >{mixPairLabel(p)}</button>
+                      )
+                    })}
+                  </div>
+                  <label className="block">
+                    <span className="text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--td-text-lo)' }}>{capturedFieldLabel(mixPair)}</span>
+                    <input
+                      type="number" min="0" step="0.01" inputMode="decimal"
+                      value={mixAmountStr}
+                      onChange={e => setMixAmountStr(e.target.value)}
+                      placeholder="0.00"
+                      className="mt-1 w-full rounded-xl px-3 py-2 text-sm font-bold"
+                      style={{ background: 'var(--td-input-bg)', border: '1px solid var(--td-input-border)', color: 'var(--td-input-text)' }}
+                    />
+                    <span className="block text-[11px] mt-1" style={{ color: 'var(--td-text-lo)' }}>El resto es {restMethodOf(mixPair).toLowerCase()}.</span>
+                  </label>
+                </>
+              )}
+
+              {needsTerminal && (
                 <label className="block">
                   <span className="text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--td-text-lo)' }}>Terminal</span>
                   <select
@@ -181,21 +231,6 @@ export function CorrectPaymentModal({ sale, isAdmin, activeSessionId, onClose, o
                     {terminals.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                   <span className="block text-[11px] mt-1" style={{ color: 'var(--td-text-lo)' }}>La comisión de la terminal la absorbe la tienda.</span>
-                </label>
-              )}
-
-              {method === 'mixto' && (
-                <label className="block">
-                  <span className="text-[10px] font-black uppercase tracking-widest" style={{ color: 'var(--td-text-lo)' }}>Monto por transferencia</span>
-                  <input
-                    type="number" min="0" step="0.01" inputMode="decimal"
-                    value={transferStr}
-                    onChange={e => setTransferStr(e.target.value)}
-                    placeholder="0.00"
-                    className="mt-1 w-full rounded-xl px-3 py-2 text-sm font-bold"
-                    style={{ background: 'var(--td-input-bg)', border: '1px solid var(--td-input-border)', color: 'var(--td-input-text)' }}
-                  />
-                  <span className="block text-[11px] mt-1" style={{ color: 'var(--td-text-lo)' }}>El resto es efectivo.</span>
                 </label>
               )}
 
@@ -224,7 +259,7 @@ export function CorrectPaymentModal({ sale, isAdmin, activeSessionId, onClose, o
                 </span>
               </div>
 
-              {!result.ok && (method !== 'tarjeta' || terminalId != null) && (
+              {!result.ok && (!needsTerminal || terminalId != null) && (
                 <p className="text-[12px] font-bold" style={{ color: '#f87171' }}>{result.error}</p>
               )}
             </>

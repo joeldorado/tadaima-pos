@@ -172,26 +172,30 @@
       },
       {
         "id": "pago-mixto",
-        "heading": "Pago mixto: efectivo + transferencia",
+        "heading": "Pago mixto: dos métodos en una venta",
         "blocks": [
           {
             "kind": "prose",
-            "text": "Para cuando el cliente paga una parte por transferencia y el resto en efectivo, en UNA sola venta."
+            "text": "Para cuando el cliente paga con dos métodos en UNA sola venta: efectivo + transferencia, efectivo + tarjeta o tarjeta + transferencia (desde el 28 de noviembre de 2026)."
           },
           {
             "kind": "steps",
             "items": [
               {
                 "title": "Elige “Mixto” en el método de pago",
-                "detail": "Aparece un campo de Transferencia arriba del bloque de pesos."
+                "detail": "Arriba del bloque de pesos aparecen tres botones con los pares. Por default sale Efectivo + Transferencia."
               },
               {
-                "title": "Captura cuánto transfirió el cliente",
-                "detail": "En cuanto el monto es válido verás “Efectivo: $X” — el resto que se cobra en billetes. Si te falta capturarlo, el botón dice “Captura transferencia”."
+                "title": "Elige el par",
+                "detail": "Si el par lleva Tarjeta, elige la terminal (el botón “Elegir terminal” parpadea hasta que la eliges). Con tarjeta toda la venta va a precio Normal, también para socios, y la comisión es solo de la parte con tarjeta."
+              },
+              {
+                "title": "Captura un solo monto",
+                "detail": "Con tarjeta en el par capturas cuánto pasa con tarjeta; si no, cuánto transfirió el cliente. El otro método es el resto y se ve al lado (“Efectivo: $X” o “Transferencia: $X”). Si te falta, el botón dice “Captura tarjeta” o “Captura transferencia”."
               },
               {
                 "title": "Cobra el efectivo como siempre",
-                "detail": "El Cambio o el “Faltan $X” se calculan SOLO sobre la porción en efectivo, no sobre el total."
+                "detail": "El Cambio o el “Faltan $X” se calculan SOLO sobre la porción en efectivo. En Tarjeta + Transferencia no hay efectivo que recibir."
               }
             ]
           },
@@ -199,13 +203,13 @@
             "kind": "image",
             "src": "cobro-caja/03-pago-mixto.png",
             "alt": "Panel de cobro en método Mixto con el campo Transferencia capturado y la porción en efectivo calculada",
-            "caption": "Pago mixto: capturas la transferencia arriba y el sistema te dice cuánto va en efectivo."
+            "caption": "Pago mixto: eliges el par, capturas un monto y el sistema te dice cuánto va del otro método."
           },
           {
             "kind": "callout",
             "tone": "warn",
-            "title": "Solo ventas normales",
-            "text": "Desde el 23 de noviembre de 2026 (autorizado por Pier) las preventas y los folios también se cobran en Mixto y con Tarjeta: el anticipo, la liquidación del folio y la venta de la misma mesa se reparten solos entre efectivo y transferencia. Con Tarjeta se elige la terminal y la comisión la absorbe la tienda. Ojo: un folio cobrado con Tarjeta no se puede cancelar ni revertir en el sistema; se devuelve en la terminal. Tampoco se pueden combinar dólares con Mixto."
+            "title": "También en preventas",
+            "text": "Desde el 23 de noviembre de 2026 (autorizado por Pier) las preventas y los folios también se cobran en Mixto y con Tarjeta: el anticipo, la liquidación del folio y la venta de la misma mesa se reparten solos entre los dos métodos. Con Tarjeta se elige la terminal y la comisión la absorbe la tienda. Ojo: un folio con cualquier parte cobrada con Tarjeta no se puede cancelar ni revertir en el sistema; se devuelve en la terminal. Tampoco se pueden combinar dólares con Mixto."
           },
           {
             "kind": "callout",

@@ -44,6 +44,9 @@ describe("cashPortion / currentCorrectionMethod", () => {
     expect(currentCorrectionMethod(efectivo500)).toBe("efectivo");
     expect(currentCorrectionMethod({ payments: [pay("Transferencia", 200, 4), pay("Efectivo", 300)] })).toBe("mixto");
     expect(currentCorrectionMethod({ payments: [pay("Dólares", 500)] })).toBeNull();
+    expect(currentCorrectionMethod({ payments: [pay("Efectivo", 300), pay("Tarjeta Débito", 200, 2)] })).toBe("mixto");
+    expect(currentCorrectionMethod({ payments: [pay("Tarjeta Débito", 300, 2), pay("Transferencia", 200, 4)] })).toBe("mixto");
+    expect(currentCorrectionMethod({ payments: [pay("Dólares", 300), pay("Transferencia", 200, 4)] })).toBeNull();
   });
 });
 
@@ -72,7 +75,7 @@ describe("canCorrectPayment", () => {
 
 describe("buildCorrectionPayload", () => {
   const draft = (over: Partial<CorrectionDraft>): CorrectionDraft => ({
-    method: "tarjeta", total: 500, terminalId: 3, transferStr: "", hasUsd: false, current: efectivo500, ...over,
+    method: "tarjeta", total: 500, terminalId: 3, mixPair: ["Efectivo", "Transferencia"], mixAmountStr: "", hasUsd: false, current: efectivo500, ...over,
   });
 
   it("tarjeta pide terminal", () => {
@@ -83,7 +86,7 @@ describe("buildCorrectionPayload", () => {
   });
 
   it("mixto suma exacto el total", () => {
-    const r = buildCorrectionPayload(draft({ method: "mixto", transferStr: "200.10" }));
+    const r = buildCorrectionPayload(draft({ method: "mixto", mixAmountStr: "200.10" }));
     expect(r).toEqual({
       ok: true,
       payments: [
@@ -91,7 +94,30 @@ describe("buildCorrectionPayload", () => {
         { payment_method_id: PAYMENT_METHOD_IDS.transferencia, amount: 200.1 },
       ],
     });
-    expect(buildCorrectionPayload(draft({ method: "mixto", transferStr: "500" }))).toMatchObject({ ok: false });
+    expect(buildCorrectionPayload(draft({ method: "mixto", mixAmountStr: "500" }))).toMatchObject({ ok: false });
+  });
+
+  it("mixto efectivo + tarjeta: pide terminal y la lleva solo la tarjeta", () => {
+    const base = { method: "mixto" as const, mixPair: ["Efectivo", "Tarjeta"] as const, mixAmountStr: "350" };
+    expect(buildCorrectionPayload(draft({ ...base, terminalId: null }))).toMatchObject({ ok: false });
+    expect(buildCorrectionPayload(draft(base))).toEqual({
+      ok: true,
+      payments: [
+        { payment_method_id: PAYMENT_METHOD_IDS.efectivo, amount: 150 },
+        { payment_method_id: PAYMENT_METHOD_IDS.tarjeta, amount: 350, terminal_id: 3 },
+      ],
+    });
+  });
+
+  it("mixto tarjeta + transferencia sí se puede con dólares (no deja efectivo)", () => {
+    const r = buildCorrectionPayload(draft({ method: "mixto", mixPair: ["Tarjeta", "Transferencia"], mixAmountStr: "300", hasUsd: true }));
+    expect(r).toEqual({
+      ok: true,
+      payments: [
+        { payment_method_id: PAYMENT_METHOD_IDS.tarjeta, amount: 300, terminal_id: 3 },
+        { payment_method_id: PAYMENT_METHOD_IDS.transferencia, amount: 200 },
+      ],
+    });
   });
 
   it("dólares solo a tarjeta o transferencia", () => {

@@ -158,8 +158,19 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   la dejan fuera de promos. Venta 100% regalo = pago Efectivo de $0 (el único pago en $0 permitido).
   Etiqueta «Regalo» en Caja, Historial, Ventas, corte y los 3 tickets.
 - **Pagos:** `sales` no tiene método de pago; viven en `payments` (1:N) y deben sumar
-  el total (±$0.01). "Mixto" = solo efectivo + transferencia, sin dólares (desde
+  el total (±$0.01). "Mixto" = dos métodos distintos, sin dólares (desde
   2026-11-23 también en preventas y folios, ver «Preventa con Tarjeta y Mixto»).
+- **Mixto con cualquier par (2026-11-28, pedido de la tienda):** Efectivo + Transferencia,
+  Efectivo + Tarjeta o Tarjeta + Transferencia, en ventas, preventas y «Corregir pago». Caja
+  captura UN monto (la tarjeta si va en el par, si no la transferencia) y el otro método es el
+  resto; el efectivo siempre es el resto y conserva su cálculo de cambio. La terminal va solo en el
+  renglón de tarjeta y la comisión sale **solo de la parte con tarjeta**. Si el par lleva Tarjeta,
+  toda la venta va a precio **Normal** (el socio lo pierde, igual que con Tarjeta sola), y producto
+  y promo deben aceptar los dos lados. El Reporte del Día manda la venta entera a «Ventas con
+  tarjeta» (decisión de Joel). Lógica en `landing/src/lib/mixedPayment.ts`; candados del servidor en
+  `PresalePayments::assertMixto` y `SalePaymentCorrectionService::ALLOWED_SHAPES` (`POST /sales`
+  nunca tuvo regla de forma). El campo de la mesa se sigue llamando `transferAmount` por los
+  carritos guardados: es el monto capturado.
 - **Dólares:** los USD recibidos se quedan íntegros en el cajón y el cambio siempre es
   en pesos; el corte separa esperado en pesos y en dólares.
 
@@ -184,7 +195,7 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   cancelarse.
 - **Corregir el método de pago** (`PUT /sales/{id}/payments`): cualquier rol mientras la
   caja donde se cobró siga abierta; con el corte cerrado solo admin. Misma suma, un método
-  o Mixto (efectivo + transferencia), sin dólares, nunca en ventas con cancelaciones, motivo
+  o Mixto (cualquier par de efectivo, tarjeta y transferencia), sin dólares, nunca en ventas con cancelaciones, motivo
   obligatorio. Pasar a EFECTIVO una venta de la caja de otro: solo su dueño, gerente o admin
   (si no, un cajero inventaría efectivo en caja ajena y lo sacaría cancelando en la suya).
   Recalcula comisión y el esperado del corte; queda en `system_logs` (`sale.payment_changed`).
@@ -305,7 +316,7 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
 - Catálogo de proveedor → folios con anticipo → liquidación al recoger.
 - **Preventa con Tarjeta y Mixto (2026-11-23, AUTORIZADO POR PIER; lo pidió él a Joel).**
   - **Qué dice:** el anticipo, la liquidación del folio y la preventa nueva se cobran con cualquier
-    método: Efectivo, Transferencia, Tarjeta (con su terminal) o Mixto (efectivo + transferencia).
+    método: Efectivo, Transferencia, Tarjeta (con su terminal) o Mixto (desde 2026-11-28 cualquier par).
     Antes Caja solo dejaba Efectivo/Transferencia (el candado vivía solo en `SellPage.tsx`; el backend
     nunca lo tuvo). Si algo sale mal con cobros de preventa con tarjeta, esta decisión fue de Pier.
   - **Comisión:** como en ventas, la absorbe la tienda; se guarda por pago en
@@ -318,8 +329,8 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   - **API:** `payments: [{amount, payment_method_id, terminal_id?}]` (máx. 2) en `POST /pre-sale-orders`,
     `PATCH /pre-sale-orders/{id}/status` y los bloques `liquidation` / `new_order` de `POST /sales/mixed`;
     manda sobre los campos de siempre (`advance_amount`+`payment_method_id`, `payment`), que siguen
-    igual para la app móvil. Reglas en `App\Support\PresalePayments` (Mixto sin tarjeta, terminal solo
-    con tarjeta). Caja reparte el cobro de la mesa entre bloques con `landing/src/lib/presalePayments.ts`.
+    igual para la app móvil. Reglas en `App\Support\PresalePayments` (Mixto = 2 métodos distintos sin
+    dólares, terminal solo con tarjeta). Caja reparte el cobro de la mesa entre bloques con `landing/src/lib/presalePayments.ts`.
   - **Entrega en Mixto = dos pagos:** ambos llevan `pre_sale_order_payments.delivery_id`
     (`pre_sale_deliveries.payment_id` sigue apuntando al primero). «Revertir entrega» quita los dos y
     del cajón sale solo el efectivo. Los reportes ligan pagos y partidas con `paymentLiquidatesLine`.

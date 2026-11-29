@@ -26,6 +26,21 @@ use Illuminate\Support\Facades\DB;
 
 class SalesController extends Controller
 {
+    /**
+     * Filtro «Mixto»: la venta tiene pagos de 2+ tipos distintos. Clasifica por
+     * nombre como `PaymentMethod::kind()` y `classifyMethodName()` del front
+     * (dolar/dólar doble por SQLite, que no pliega acentos).
+     */
+    private const MIXTO_KINDS_SQL = "(SELECT COUNT(DISTINCT CASE
+            WHEN LOWER(COALESCE(mpm.name, '')) LIKE '%tarjeta%' THEN 'tarjeta'
+            WHEN LOWER(COALESCE(mpm.name, '')) LIKE '%dolar%' OR LOWER(COALESCE(mpm.name, '')) LIKE '%dólar%' THEN 'dolares'
+            WHEN LOWER(COALESCE(mpm.name, '')) LIKE '%efectivo%' THEN 'efectivo'
+            WHEN LOWER(COALESCE(mpm.name, '')) LIKE '%transfer%' THEN 'transferencia'
+            ELSE 'otro' END)
+        FROM payments mp
+        LEFT JOIN payment_methods mpm ON mpm.id = mp.payment_method_id
+        WHERE mp.sale_id = sales.id) > 1";
+
     /** Relaciones del detalle de una venta (show y respuestas de mutaciones). */
     private const DETAIL_RELATIONS = [
         'items.product', 'items.product.images', 'items.gift.authorizer:id,name', 'payments.paymentMethod', 'customer', 'user:id,name',
@@ -101,8 +116,10 @@ class SalesController extends Controller
                         $dq->where('cash_received_usd', '>', 0)
                            ->orWhereHas('payments.paymentMethod', fn ($p) => $p->whereRaw("{$col} LIKE '%dolar%' OR {$col} LIKE '%dólar%'"))
                     ),
-                    'mixto' => $q->whereHas('payments', fn ($p) => $p->whereHas('paymentMethod', fn ($m) => $m->whereRaw($cashCond)))
-                                 ->whereHas('payments', fn ($p) => $p->whereHas('paymentMethod', fn ($m) => $m->whereRaw("NOT ($cashCond)"))),
+                    // Mixto = 2+ TIPOS de método distintos (cualquier par desde
+                    // 2026-11-28), igual que paymentFilter.ts: Débito + Crédito
+                    // cuenta como un solo tipo (tarjeta).
+                    'mixto' => $q->whereRaw(self::MIXTO_KINDS_SQL),
                     default => null,
                 };
             })

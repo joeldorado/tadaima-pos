@@ -66,7 +66,7 @@
     {
       "id": "metodos",
       "title": "Métodos de pago",
-      "body": "Puedes cobrar en efectivo, tarjeta, transferencia o dólares (con el tipo de cambio del día y cambio bilingüe). ¿Pagan mitad y mitad? El pago mixto combina efectivo + transferencia en una sola venta."
+      "body": "Puedes cobrar en efectivo, tarjeta, transferencia o dólares (con el tipo de cambio del día y cambio bilingüe). ¿Pagan mitad y mitad? El pago mixto combina dos métodos en una sola venta: efectivo + transferencia, efectivo + tarjeta o tarjeta + transferencia."
     },
     {
       "id": "ticket",

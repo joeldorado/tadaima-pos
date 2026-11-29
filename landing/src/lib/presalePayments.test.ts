@@ -22,7 +22,7 @@ describe("splitTablePayment", () => {
   })
 
   it("mixto: reparte la transferencia en orden y lo demás es efectivo", () => {
-    const out = splitTablePayment([500, 300, 200], { kind: "mixto", cashMethodId: 1, transferMethodId: 4, transfer: 650 })
+    const out = splitTablePayment([500, 300, 200], { kind: "mixto", rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 650 })
     expect(out).toEqual([
       [{ amount: 500, payment_method_id: 4 }],
       [{ amount: 150, payment_method_id: 1 }, { amount: 150, payment_method_id: 4 }],
@@ -32,15 +32,34 @@ describe("splitTablePayment", () => {
 
   it("mixto: cada bloque suma exacto su monto y el total de transferencia cuadra en centavos", () => {
     const amounts = [333.33, 0.01, 666.66]
-    const out = splitTablePayment(amounts, { kind: "mixto", cashMethodId: 1, transferMethodId: 4, transfer: 333.34 })
+    const out = splitTablePayment(amounts, { kind: "mixto", rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 333.34 })
     out.forEach((rows, i) => expect(sum(rows)).toBe(amounts[i]))
     const transfer = out.flat().filter((r) => r.payment_method_id === 4)
     expect(sum(transfer)).toBe(333.34)
   })
 
   it("mixto: una transferencia mayor al total no inventa dinero", () => {
-    const out = splitTablePayment([100], { kind: "mixto", cashMethodId: 1, transferMethodId: 4, transfer: 500 })
+    const out = splitTablePayment([100], { kind: "mixto", rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 500 })
     expect(out).toEqual([[{ amount: 100, payment_method_id: 4 }]])
+  })
+})
+
+describe("splitTablePayment con tarjeta en el Mixto", () => {
+  it("efectivo + tarjeta: la tarjeta se reparte en orden y lleva la terminal", () => {
+    const out = splitTablePayment([500, 300], {
+      kind: "mixto", rest: { methodId: 1 }, captured: { methodId: 2, terminalId: 7 }, capturedAmount: 600,
+    })
+    expect(out).toEqual([
+      [{ amount: 500, payment_method_id: 2, terminal_id: 7 }],
+      [{ amount: 200, payment_method_id: 1 }, { amount: 100, payment_method_id: 2, terminal_id: 7 }],
+    ])
+  })
+
+  it("tarjeta + transferencia: el resto va a transferencia, sin terminal", () => {
+    const out = splitTablePayment([400], {
+      kind: "mixto", rest: { methodId: 4 }, captured: { methodId: 2, terminalId: 3 }, capturedAmount: 250,
+    })
+    expect(out).toEqual([[{ amount: 150, payment_method_id: 4 }, { amount: 250, payment_method_id: 2, terminal_id: 3 }]])
   })
 })
 
