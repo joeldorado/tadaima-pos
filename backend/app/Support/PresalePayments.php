@@ -20,14 +20,19 @@ use Illuminate\Support\Collection;
  *  - Campos de siempre (`advance_amount` + `payment_method_id`, o
  *    `payment {amount, payment_method_id}`). Los usa la app móvil: siguen igual.
  *
- * Dos pagos = Mixto: solo efectivo + transferencia, como en una venta (sin
- * tarjeta). La comisión se calcula igual que en ventas: % de la terminal.
+ * Dos pagos = Mixto: dos métodos distintos entre Efectivo, Tarjeta y
+ * Transferencia (desde 2026-11-28 cualquier par, como en una venta), sin
+ * dólares. La comisión se calcula igual que en ventas: % de la terminal, solo
+ * sobre el pago con tarjeta.
  */
 final class PresalePayments
 {
     public const MAX_PAYMENTS = 2;
 
     private const TOLERANCE = 0.01;
+
+    /** Métodos que pueden ir en un Mixto. */
+    private const MIXTO_KINDS = ['efectivo', 'tarjeta', 'transferencia'];
 
     /**
      * Normaliza el cobro a una lista de pagos con su comisión.
@@ -101,21 +106,24 @@ final class PresalePayments
     }
 
     /**
-     * Mixto = efectivo + transferencia, dos métodos distintos y sin tarjeta.
+     * Mixto = dos métodos distintos entre efectivo, tarjeta y transferencia.
      *
      * @param  list<array{amount: float, payment_method_id: int|null, terminal_id: int|null}>  $rows
      * @param  Collection<int, PaymentMethod>  $methods
      */
     private static function assertMixto(array $rows, $methods): void
     {
-        $ids = array_column($rows, 'payment_method_id');
-        if (in_array(null, $ids, true) || $ids[0] === $ids[1]) {
-            throw new \DomainException('El pago Mixto lleva dos métodos distintos: efectivo y transferencia.');
-        }
-        foreach ($ids as $id) {
-            if ($methods->get($id)?->isCard()) {
-                throw new \DomainException('El pago Mixto es solo efectivo + transferencia (sin tarjeta).');
+        $kinds = array_map(
+            static fn (array $r): ?string => $methods->get($r['payment_method_id'])?->kind(),
+            $rows,
+        );
+        foreach ($kinds as $kind) {
+            if (! in_array($kind, self::MIXTO_KINDS, true)) {
+                throw new \DomainException('El pago Mixto es con Efectivo, Tarjeta o Transferencia (sin dólares).');
             }
+        }
+        if ($kinds[0] === $kinds[1]) {
+            throw new \DomainException('El pago Mixto lleva dos métodos distintos.');
         }
     }
 }

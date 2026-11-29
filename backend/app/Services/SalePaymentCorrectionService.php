@@ -30,7 +30,9 @@ use Illuminate\Support\Facades\DB;
  * - Solo ventas `completed` sin cancelaciones: el reembolso de una cancelación
  *   ya se calculó con el pago original (porción en efectivo) y no se recalcula.
  * - Formas válidas: un método (Efectivo, Tarjeta o Transferencia) o Mixto =
- *   Efectivo + Transferencia. Sin dólares; la suma no cambia.
+ *   dos de ellos (desde 2026-11-28 cualquier par: Efectivo + Tarjeta,
+ *   Tarjeta + Transferencia o Efectivo + Transferencia). Sin dólares; la suma
+ *   no cambia.
  * - Tarjeta con terminal activa de la tienda; la comisión se recalcula (la
  *   absorbe la tienda, nunca el cliente) y se revisan las restricciones de
  *   pago de producto/promo como al cobrar.
@@ -44,7 +46,9 @@ final class SalePaymentCorrectionService
         ['efectivo'],
         ['tarjeta'],
         ['transferencia'],
+        ['efectivo', 'tarjeta'],
         ['efectivo', 'transferencia'],
+        ['tarjeta', 'transferencia'],
     ];
 
     /**
@@ -143,7 +147,7 @@ final class SalePaymentCorrectionService
         $kinds = array_column($rows, 'kind');
         sort($kinds);
         if (! in_array($kinds, self::ALLOWED_SHAPES, true)) {
-            throw new DomainException('Se corrige a un solo método (Efectivo, Tarjeta o Transferencia) o a Mixto = Efectivo + Transferencia.');
+            throw new DomainException('Se corrige a un solo método (Efectivo, Tarjeta o Transferencia) o a Mixto = dos de ellos distintos.');
         }
 
         return $rows;
@@ -164,15 +168,7 @@ final class SalePaymentCorrectionService
 
     private static function kindOf(PaymentMethod $method): string
     {
-        $name = mb_strtolower((string) $method->name);
-
-        return match (true) {
-            $method->isCard()                                            => 'tarjeta',
-            str_contains($name, 'dolar') || str_contains($name, 'dólar') => 'dolares',
-            $method->isCashLike()                                        => 'efectivo',
-            str_contains($name, 'transfer')                              => 'transferencia',
-            default                                                      => 'otro',
-        };
+        return $method->kind();
     }
 
     /** Misma regla que el cobro: Σ pagos = total de la venta (±0.01), sin arrastrar centavos. */

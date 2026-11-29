@@ -8,10 +8,12 @@
  *
  *  - Un método (Efectivo, Transferencia, Tarjeta…): cada bloque lleva un pago
  *    por su monto; con Tarjeta, también la terminal.
- *  - Mixto (efectivo + transferencia): la transferencia que capturó el cajero
- *    se reparte en orden (folio → venta → preventa nueva) y lo demás de cada
- *    bloque es efectivo. Para el corte solo importa cuánto entró por cada
- *    método, y eso cuadra igual con cualquier orden.
+ *  - Mixto (cualquier par de efectivo, tarjeta y transferencia desde
+ *    2026-11-28): el monto que capturó el cajero (tarjeta o transferencia) se
+ *    reparte en orden (folio → venta → preventa nueva) y lo demás de cada
+ *    bloque va al otro método. Para el corte solo importa cuánto entró por
+ *    cada método, y eso cuadra igual con cualquier orden. La terminal viaja
+ *    solo en los renglones con tarjeta.
  *
  * Todo en centavos enteros: los bloques suman exacto lo que suma el total.
  */
@@ -32,19 +34,27 @@ export type TablePayment =
     }
   | {
       kind: "mixto"
-      cashMethodId: number
-      transferMethodId: number
-      /** Monto por transferencia de TODO el ticket. */
-      transfer: number
+      /** Método que se lleva el resto de cada bloque. */
+      rest: MixtoMethod
+      /** Método del monto capturado (tarjeta o transferencia). */
+      captured: MixtoMethod
+      /** Monto capturado de TODO el ticket. */
+      capturedAmount: number
     }
+
+export interface MixtoMethod {
+  methodId: number
+  /** Solo con Tarjeta. */
+  terminalId?: number | undefined
+}
 
 const toCents = (n: number): number => Math.round(n * 100)
 const fromCents = (c: number): number => c / 100
 
 /**
  * Pagos de cada bloque, en el mismo orden que `amounts`. Un bloque en $0 queda
- * sin pagos. En Mixto un bloque puede quedar con un solo pago (todo efectivo o
- * toda transferencia) si así cae el reparto.
+ * sin pagos. En Mixto un bloque puede quedar con un solo pago (todo de un
+ * método) si así cae el reparto.
  */
 export function splitTablePayment(amounts: readonly number[], payment: TablePayment): BlockPayment[][] {
   if (payment.kind === "single") {
@@ -59,15 +69,20 @@ export function splitTablePayment(amounts: readonly number[], payment: TablePaym
     })
   }
 
-  let transferLeft = Math.max(0, toCents(payment.transfer))
+  const row = (m: MixtoMethod, cents: number): BlockPayment => ({
+    amount: fromCents(cents),
+    payment_method_id: m.methodId,
+    ...(m.terminalId != null ? { terminal_id: m.terminalId } : {}),
+  })
+  let capturedLeft = Math.max(0, toCents(payment.capturedAmount))
   return amounts.map((amount) => {
     const cents = Math.max(0, toCents(amount))
-    const transfer = Math.min(cents, transferLeft)
-    transferLeft -= transfer
-    const cash = cents - transfer
+    const captured = Math.min(cents, capturedLeft)
+    capturedLeft -= captured
+    const rest = cents - captured
     return [
-      ...(cash > 0 ? [{ amount: fromCents(cash), payment_method_id: payment.cashMethodId }] : []),
-      ...(transfer > 0 ? [{ amount: fromCents(transfer), payment_method_id: payment.transferMethodId }] : []),
+      ...(rest > 0 ? [row(payment.rest, rest)] : []),
+      ...(captured > 0 ? [row(payment.captured, captured)] : []),
     ]
   })
 }

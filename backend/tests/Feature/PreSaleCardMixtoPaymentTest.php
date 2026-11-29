@@ -26,8 +26,8 @@ use Tests\TestCase;
  * Preventas con Tarjeta y Mixto (2026-11-23, autorizado por Pier).
  *
  * - El anticipo y la liquidación aceptan `payments[]` (máx. 2): Tarjeta con su
- *   terminal (guarda la comisión que absorbe la tienda) o Mixto (efectivo +
- *   transferencia, sin tarjeta).
+ *   terminal (guarda la comisión que absorbe la tienda) o Mixto (cualquier par
+ *   de efectivo, tarjeta y transferencia desde 2026-11-28; sin dólares).
  * - Los campos de siempre (app móvil) siguen funcionando igual.
  * - Una entrega en Mixto deja dos pagos ligados a la entrega; revertirla quita
  *   los dos y del cajón sale solo el efectivo.
@@ -174,7 +174,7 @@ class PreSaleCardMixtoPaymentTest extends TestCase
         $this->assertSame(400.0, (float) $res->json('data.paid_amount'));
     }
 
-    public function test_mixto_con_tarjeta_se_rechaza(): void
+    public function test_mixto_efectivo_mas_tarjeta_guarda_comision_solo_de_la_tarjeta(): void
     {
         $res = $this->createOrder($this->makeCatalog(1000, false), [
             'payments' => [
@@ -183,7 +183,49 @@ class PreSaleCardMixtoPaymentTest extends TestCase
             ],
         ]);
 
-        $res->assertStatus(422);
+        $res->assertOk();
+        $this->assertSame(2, PreSaleOrderPayment::count());
+        $card = PreSaleOrderPayment::where('payment_method_id', $this->card->id)->sole();
+        $cash = PreSaleOrderPayment::where('payment_method_id', $this->cash->id)->sole();
+        $this->assertSame(8.75, $card->commission_amount); // 3.5% de $250
+        $this->assertSame($this->terminal->id, $card->terminal_id);
+        $this->assertSame(0.0, $cash->commission_amount);
+        $this->assertNull($cash->terminal_id);
+    }
+
+    public function test_mixto_tarjeta_mas_transferencia_se_acepta(): void
+    {
+        $this->createOrder($this->makeCatalog(1000, false), [
+            'payments' => [
+                ['amount' => 300, 'payment_method_id' => $this->card->id, 'terminal_id' => $this->terminal->id],
+                ['amount' => 100, 'payment_method_id' => $this->transfer->id],
+            ],
+        ])->assertOk();
+
+        $this->assertSame(400.0, (float) PreSaleOrderPayment::sum('amount'));
+    }
+
+    public function test_mixto_con_el_mismo_metodo_dos_veces_se_rechaza(): void
+    {
+        $this->createOrder($this->makeCatalog(1000, false), [
+            'payments' => [
+                ['amount' => 150, 'payment_method_id' => $this->cash->id],
+                ['amount' => 250, 'payment_method_id' => $this->cash->id],
+            ],
+        ])->assertStatus(422);
+        $this->assertSame(0, PreSaleOrder::count());
+    }
+
+    public function test_mixto_con_dolares_se_rechaza(): void
+    {
+        $usd = PaymentMethod::create(['name' => 'Dólares', 'allow_cash' => true, 'allow_card' => false, 'active' => true]);
+
+        $this->createOrder($this->makeCatalog(1000, false), [
+            'payments' => [
+                ['amount' => 150, 'payment_method_id' => $usd->id],
+                ['amount' => 250, 'payment_method_id' => $this->transfer->id],
+            ],
+        ])->assertStatus(422);
         $this->assertSame(0, PreSaleOrder::count());
     }
 

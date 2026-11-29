@@ -67,7 +67,26 @@ import type { CashSession, CashRegisterInfo, PaymentMethod as ApiPaymentMethod, 
 import { buildPaymentSummary } from "@/lib/paymentSummary";
 import { HISTORIAL_METHOD_OPTIONS, historialEntryMatchesPaymentFilter, type HistorialMethodFilter } from "@/lib/paymentFilter";
 import { ticketTime } from "@/lib/historialGroups";
-import { computeMixedSplit } from "@/lib/mixedPayment";
+import {
+  DEFAULT_MIX_PAIR,
+  MIX_METHOD_IDS,
+  MIX_PAIRS,
+  capturedMethodOf,
+  computeMixedSplit,
+  mixAmounts,
+  mixedBreakdown,
+  mixedPayments,
+  mixHasCard,
+  mixHasCash,
+  mixPairLabel,
+  mixtoTablePayment,
+  normalizeMixPair,
+  paymentSides,
+  paysWithCard,
+  restMethodOf,
+  sameMixPair,
+  type MixPair,
+} from "@/lib/mixedPayment";
 import { readFavoritePayment, saveFavoritePayment, startingPayment, toggleFavorite, withFavoriteTerminal, type StartingPayment } from "@/lib/favoritePaymentMethod";
 import { buildPromoPaymentAlert, clearDismissedForMesa, promoPoolLineIds } from "@/lib/promoPaymentAlert";
 import { computeLoadedFolioChargeAmount, computeRegularChargeAmount, discountPct } from "@/lib/promo";
@@ -126,9 +145,10 @@ async function loadTicketLogo(): Promise<string | null> {
 // ─── Types ────────────────────────────────────────────────────────────────────
 // `Product` y `PriceLevel` viven en @/types/pos para que el adaptador y el
 // sincronizador del carrito (lib puro, testeable) los puedan importar.
-// "Mixto" = pago dividido Efectivo + Transferencia en la misma venta (Joel
-// 2026-08-05, patrón split-por-monto): el cajero captura la transferencia y el
-// efectivo es el resto. Solo ventas regulares — preventas usan un solo método.
+// "Mixto" = pago dividido en dos métodos en la misma venta (Joel 2026-08-05,
+// patrón split-por-monto; cualquier par de Efectivo, Tarjeta y Transferencia
+// desde 2026-11-28): el cajero captura un monto y el otro método es el resto.
+// Ver lib/mixedPayment.ts. También en preventas desde 2026-11-23.
 type PaymentMethod = "Efectivo" | "Dólares" | "Tarjeta" | "Transferencia" | "Mixto";
 
 interface Customer {
@@ -255,9 +275,13 @@ interface Mesa {
   // del dropdown — el cobro siempre es Efectivo, y el cajero declara cuántos
   // USD entraron físicamente para calcular el faltante en pesos.
   cashReceivedUsd?: string;
-  // Monto por transferencia cuando paymentMethod === "Mixto" (split por monto:
-  // el efectivo a cobrar es total − transferAmount). Se limpia al salir de Mixto.
+  // Monto CAPTURADO cuando paymentMethod === "Mixto" (split por monto): la
+  // tarjeta si va en el par, si no la transferencia; el otro método es
+  // total − transferAmount. El nombre es de cuando Mixto era solo efectivo +
+  // transferencia (se conserva por los carritos guardados). Se limpia al salir de Mixto.
   transferAmount?: string;
+  // Qué dos métodos lleva el Mixto (2026-11-28). Sin valor = Efectivo + Transferencia.
+  mixPair?: MixPair | undefined;
   // true cuando el cajero activó "+ Dólares" en esta mesa. Default false → cada
   // venta nueva inicia en pesos (decisión Joel 2026-05-28).
   usdPrimaryMode?: boolean;
@@ -347,6 +371,11 @@ function SocioPill({ status }: { status?: string | null | undefined }) {
       {label}
     </span>
   );
+}
+
+/** ¿Los flags del PRODUCTO bloquean alguno de los lados del cobro (tarjeta / efectivo)? */
+function productBlocksSides(item: CartItem, sides: { card: boolean; cash: boolean }): boolean {
+  return (sides.card && item.product.allow_card === false) || (sides.cash && item.product.allow_cash === false);
 }
 
 function getItemPrice(item: CartItem): number {
@@ -451,6 +480,7 @@ const makeMesa = (n?: number, start: StartingPayment = startingPayment(null)): M
     cashReceived: "",
     cashReceivedUsd: "",
     transferAmount: "",
+    mixPair: undefined,
     usdPrimaryMode: false,
     usdApplied: false,
   };
@@ -763,6 +793,12 @@ export function SellPage() {
   // Avisos "promo vs método de pago" que el cajero pospuso ("Decidir después").
   const [dismissedPromoAlerts, setDismissedPromoAlerts] = useState<ReadonlySet<string>>(() => new Set());
   const [showTerminalModal, setShowTerminalModal] = useState(false);
+  // Para qué se elige la terminal: Tarjeta sola o la parte con tarjeta de un Mixto.
+  const [terminalFor, setTerminalFor] = useState<"Tarjeta" | "Mixto">("Tarjeta");
+  const openTerminalModal = (target: "Tarjeta" | "Mixto") => {
+    setTerminalFor(target);
+    setShowTerminalModal(true);
+  };
   const [tcDraft, setTcDraft] = useState("15.50");
 
   // Logo del ticket (data URI) — se precarga al montar para tenerlo listo al imprimir.
@@ -1838,7 +1874,7 @@ export function SellPage() {
   const addScanToCart = (product: Product, priceLevel: PriceLevel = "a"): void => {
     const mesaId = activeMesa.id;
     // Socio Tadaima sin tarjeta → el item entra con precio socio (b).
-    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && activeMesa?.paymentMethod !== "Tarjeta" && (product.price_b ?? 0) > 0) {
+    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !paysWithCard(activeMesa?.paymentMethod, activeMesa?.mixPair) && (product.price_b ?? 0) > 0) {
       priceLevel = "b";
     }
     const exists = activeMesa.items.some(i => i.product.id === product.id);
@@ -1904,6 +1940,9 @@ export function SellPage() {
     items: CartItem[],
     actual: PaymentMethod,
   ): { metodo: PaymentMethod } | null => {
+    // Mixto nunca se cambia solo (como siempre): el banner de bloqueo avisa y el
+    // cajero decide. Cambiarlo aquí dejaría el par, el monto y la terminal del
+    // Mixto colgados en la mesa.
     const esEfectivo = ["Efectivo", "Dólares", "Transferencia"].includes(actual);
     const culpableEfectivo = items.find(i => i.product.allow_card === false || i.sellingCatalogId != null);
     const culpableTarjeta  = items.find(i => i.product.allow_cash === false);
@@ -1932,7 +1971,7 @@ export function SellPage() {
     // Socio Tadaima sin tarjeta → el item entra con precio socio (b), salvo que
     // el cajero haya forzado nivel mayorista (c/d/e) o el producto no tenga
     // precio socio configurado (price_b).
-    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && activeMesa?.paymentMethod !== "Tarjeta" && (product.price_b ?? 0) > 0) {
+    if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !paysWithCard(activeMesa?.paymentMethod, activeMesa?.mixPair) && (product.price_b ?? 0) > 0) {
       priceLevel = "b";
     }
     // Con Descuentos v2 el mismo producto puede vivir en 2+ líneas (split).
@@ -2147,17 +2186,57 @@ export function SellPage() {
       setUsdApplied(false);
     }
     if (pm === "Tarjeta") {
-      setShowTerminalModal(true);
+      openTerminalModal("Tarjeta");
     } else {
-      updMesa(activeMesa.id, m => ({
-        ...m,
-        paymentMethod: pm,
-        selectedTerminalId: undefined,
-        // El monto de transferencia solo vive mientras el método sea Mixto.
-        transferAmount: pm === "Mixto" ? (m.transferAmount ?? "") : "",
-        // Solo el socio activo se re-precia; un precio Socio puesto a mano se conserva.
-        items: repriceOnPaymentChange(m.items, { socioEligible: !!m.customerSocioEligible, isPreventa: !!m.isPreventa }),
-      }));
+      updMesa(activeMesa.id, m => {
+        const stayMixto = pm === "Mixto" && m.paymentMethod === "Mixto";
+        // Al entrar a Mixto arranca con Efectivo + Transferencia (sin tarjeta);
+        // el cajero elige otro par abajo.
+        const pair = stayMixto ? normalizeMixPair(m.mixPair) : DEFAULT_MIX_PAIR;
+        const withCard = pm === "Mixto" && mixHasCard(pair);
+        return {
+          ...m,
+          paymentMethod: pm,
+          selectedTerminalId: withCard ? m.selectedTerminalId : undefined,
+          // El monto capturado solo vive mientras el método sea Mixto (y con
+          // el mismo par: al entrar a Mixto empieza vacío).
+          transferAmount: stayMixto ? (m.transferAmount ?? "") : "",
+          mixPair: pm === "Mixto" ? pair : undefined,
+          // Solo el socio activo se re-precia; un precio Socio puesto a mano se conserva.
+          items: withCard
+            ? repriceForSocio(m.items, "a")
+            : repriceOnPaymentChange(m.items, { socioEligible: !!m.customerSocioEligible, isPreventa: !!m.isPreventa }),
+        };
+      });
+    }
+  };
+
+  /**
+   * Elige los dos métodos del Mixto (2026-11-28). Con tarjeta: precio Normal
+   * (el socio lo pierde, igual que con Tarjeta sola) y se pide la terminal.
+   */
+  const setMixPair = (pair: MixPair) => {
+    const current = normalizeMixPair(activeMesa?.mixPair);
+    if (sameMixPair(current, pair)) return;
+    pushPayLog(`Mixto → ${mixPairLabel(pair)}`, "info");
+    const withCard = mixHasCard(pair);
+    if (!mixHasCash(pair)) {
+      setCashReceived("");
+    }
+    updMesa(activeMesa.id, m => ({
+      ...m,
+      mixPair: pair,
+      transferAmount: "",
+      selectedTerminalId: withCard ? m.selectedTerminalId : undefined,
+      items: withCard
+        ? repriceForSocio(m.items, "a")
+        : repriceOnPaymentChange(m.items, { socioEligible: !!m.customerSocioEligible, isPreventa: !!m.isPreventa }),
+    }));
+    if (withCard) {
+      if (!activeMesa?.selectedTerminalId) openTerminalModal("Mixto");
+      if (activeMesa?.customerSocioEligible) {
+        toast.info("Con tarjeta se cobra precio normal (la tienda absorbe la comisión).", { duration: 4000 });
+      }
     }
   };
 
@@ -2178,11 +2257,22 @@ export function SellPage() {
 
   const selectTerminal = (terminalId: number) => {
     const wasSocio = !!activeMesa?.customerSocioEligible;
+    // Terminal de la parte con tarjeta de un Mixto: el método se queda en Mixto.
+    if (terminalFor === "Mixto" && activeMesa?.paymentMethod === "Mixto") {
+      updMesa(activeMesa.id, m => ({
+        ...m,
+        selectedTerminalId: terminalId,
+        items: repriceForSocio(m.items, "a"),
+      }));
+      setShowTerminalModal(false);
+      return;
+    }
     updMesa(activeMesa.id, m => ({
       ...m,
       paymentMethod: "Tarjeta",
       selectedTerminalId: terminalId,
       transferAmount: "",
+      mixPair: undefined,
       // Tarjeta bancaria → precio normal (la tienda absorbe la comisión).
       items: repriceForSocio(m.items, "a"),
     }));
@@ -2245,7 +2335,7 @@ export function SellPage() {
       isNewCustomer: false,
       // Socio Tadaima ACTIVO → precio socio (salvo tarjeta o preventa). Socio
       // inactivo entra a precio normal; el cajero puede ponerle Socio a mano.
-      items: repriceForSocio(m.items, (eligible && m.paymentMethod !== "Tarjeta" && !m.isPreventa) ? "b" : "a"),
+      items: repriceForSocio(m.items, (eligible && !paysWithCard(m.paymentMethod, m.mixPair) && !m.isPreventa) ? "b" : "a"),
     }));
     setCustomerSearch(c.name);
     setShowCustDrop(false);
@@ -2385,6 +2475,7 @@ export function SellPage() {
       cashReceived: "",
       cashReceivedUsd: "",
       transferAmount: "",
+      mixPair: undefined,
       usdPrimaryMode: false,
       usdApplied: false,
       payLog: [],
@@ -2427,7 +2518,7 @@ export function SellPage() {
   // que ya no existe en la lista, lo limpiamos.
   useEffect(() => {
     if (
-      activeMesa?.paymentMethod === "Tarjeta"
+      paysWithCard(activeMesa?.paymentMethod, activeMesa?.mixPair)
       && activeMesa.selectedTerminalId
       && terminals.length > 0
       && !activeTerminal
@@ -2616,21 +2707,24 @@ export function SellPage() {
    * no disparó, no hay nada que restringir. Espejo de
    * assertPaymentMethodsAllowed en CheckoutService.php.
    */
+  const activeMixPair = activeMesa?.mixPair;
   const itemAcceptsMethod = useCallback((item: CartItem, method: PaymentMethod): boolean => {
-    const isCardMethod = method === "Tarjeta";
+    // Un Mixto con tarjeta toca los dos lados: el producto y la promo deben
+    // aceptar ambos (espejo del backend).
+    const sides = paymentSides(method, activeMixPair);
     // Preventa (catálogo): cualquier método desde 2026-11-23 (autorizado por Pier).
     if (item.sellingCatalogId != null) return true;
     // Un regalo no se cobra: su restricción no bloquea el resto (2026-10-31).
     if (item.isGift) return true;
     // Flags del producto.
-    if (isCardMethod ? item.product.allow_card === false : item.product.allow_cash === false) return false;
+    if (productBlocksSides(item, sides)) return false;
     // Flags de la promo aplicada (si la hay).
     const promoId = lineCalcById[item.lineId]?.promoPart?.promoId;
     if (promoId == null) return true;
     const f = promoFlagsById[promoId];
     if (!f) return true;
-    return isCardMethod ? f.card : f.cash;
-  }, [lineCalcById, promoFlagsById]);
+    return (!sides.card || f.card) && (!sides.cash || f.cash);
+  }, [lineCalcById, promoFlagsById, activeMixPair]);
 
   /**
    * Por qué está bloqueado el cobro, en UN solo lugar. Antes el mismo
@@ -2640,19 +2734,19 @@ export function SellPage() {
    */
   const blockedItems = useMemo(() => {
     const method = activeMesa.paymentMethod;
-    const isCard = method === "Tarjeta";
+    const sides = paymentSides(method, activeMesa?.mixPair);
     return activeMesa.items
       .filter(i => !itemAcceptsMethod(i, method))
       .map(i => {
         const nombre = i.product.name;
-        if (isCard ? i.product.allow_card === false : i.product.allow_cash === false) {
+        if (productBlocksSides(i, sides)) {
           return { item: i, motivo: "producto" as const, nombre, promo: null, promoId: null };
         }
         const promoId = lineCalcById[i.lineId]?.promoPart?.promoId ?? null;
         const promo = promoId != null ? promoFlagsById[promoId]?.name ?? null : null;
         return { item: i, motivo: "promo" as const, nombre, promo, promoId };
       });
-  }, [activeMesa.items, activeMesa.paymentMethod, itemAcceptsMethod, lineCalcById, promoFlagsById]);
+  }, [activeMesa.items, activeMesa.paymentMethod, activeMesa?.mixPair, itemAcceptsMethod, lineCalcById, promoFlagsById]);
 
   // ── Aviso: la promo aplicada no se cobra con el método actual (2026-10-10) ──
   // Con método favorito = Tarjeta la venta arranca en Tarjeta y una promo
@@ -2660,17 +2754,18 @@ export function SellPage() {
   // mueve precios): avisa y el cajero decide. Ver lib/promoPaymentAlert.ts.
   const promoAlertMesaId = activeMesa?.id ?? "";
   const promoAlertMethod = activeMesa?.paymentMethod ?? "Efectivo";
-  const promoAlert = useMemo(
-    () => buildPromoPaymentAlert(
-      promoAlertMesaId,
-      promoAlertMethod,
-      blockedItems.flatMap(b => b.motivo === "promo" && b.promoId != null
-        ? [{ productName: b.nombre, promoId: b.promoId, promoName: b.promo }]
-        : []),
-      saleCalcResult.lines,
-    ),
-    [promoAlertMesaId, promoAlertMethod, blockedItems, saleCalcResult],
-  );
+  const promoAlert = useMemo(() => {
+    const promoBlocked = blockedItems.flatMap(b => b.motivo === "promo" && b.promoId != null
+      ? [{ productName: b.nombre, promoId: b.promoId, promoName: b.promo }]
+      : []);
+    // Mixto con tarjeta: la promo de la primera línea dice qué lado sí acepta.
+    const firstFlags = promoBlocked[0] ? promoFlagsById[promoBlocked[0].promoId] : undefined;
+    const sides = paymentSides(promoAlertMethod, activeMixPair);
+    const keepOverride = sides.card && sides.cash && firstFlags
+      ? (firstFlags.cash ? "Efectivo" as const : "Tarjeta" as const)
+      : undefined;
+    return buildPromoPaymentAlert(promoAlertMesaId, promoAlertMethod, promoBlocked, saleCalcResult.lines, keepOverride);
+  }, [promoAlertMesaId, promoAlertMethod, activeMixPair, blockedItems, promoFlagsById, saleCalcResult]);
   const promoAlertKey = promoAlert?.key ?? null;
   // Sin choque en esta caja se olvidan sus "decidir después": el siguiente
   // choque vuelve a avisar. Se ajusta durante el render (estado derivado, sin
@@ -2742,11 +2837,6 @@ export function SellPage() {
   
   // Comisión interna: se calcula y se manda al backend para reportes,
   // pero NUNCA se suma al total que paga el cliente. La tienda absorbe siempre.
-  const commissionAmt = useMemo(() => {
-    if (activeMesa.paymentMethod !== "Tarjeta" || !activeTerminal) return 0;
-    const baseAmount = activeMesa.isPreventa ? totalDeposit : totalBeforeComm;
-    return baseAmount * (activeTerminal.commission_percent / 100);
-  }, [activeMesa.paymentMethod, activeTerminal, totalBeforeComm, activeMesa.isPreventa, totalDeposit]);
 
   // Total a cobrar al cliente = subtotal − descuento. SIN comisión.
   const total = totalBeforeComm;
@@ -2810,13 +2900,30 @@ export function SellPage() {
     
   const totalUSD       = tc > 0 ? currentPayAmount / tc : 0;
 
-  // Pago Mixto: split transferencia/efectivo contra el total actual. El cambio
-  // y el gate de Cobrar se calculan contra cashPortion, no contra el total.
+  // Pago Mixto: split del par contra el total actual. El cambio y el gate de
+  // Cobrar se calculan contra la parte en efectivo (mixCash), no contra el total.
   const isMixtoPay = activeMesa?.paymentMethod === "Mixto";
+  const mixPair = normalizeMixPair(activeMesa?.mixPair);
   const mixedSplit = useMemo(
     () => computeMixedSplit(currentPayAmount, transferAmount),
     [currentPayAmount, transferAmount],
   );
+  const mixParts = mixAmounts(mixPair, mixedSplit);
+  const mixNeedsTerminal = isMixtoPay && mixHasCard(mixPair) && !activeTerminal;
+  const isCardPay = paysWithCard(activeMesa?.paymentMethod, activeMesa?.mixPair);
+
+  // Comisión interna: se calcula y se manda al backend para reportes,
+  // pero NUNCA se suma al total que paga el cliente. La tienda absorbe siempre.
+  // En Mixto, solo sobre la parte con tarjeta.
+  const commissionAmt = useMemo(() => {
+    if (!activeTerminal) return 0;
+    if (activeMesa.paymentMethod === "Tarjeta") {
+      const baseAmount = activeMesa.isPreventa ? totalDeposit : totalBeforeComm;
+      return baseAmount * (activeTerminal.commission_percent / 100);
+    }
+    if (isMixtoPay && mixHasCard(mixPair)) return mixParts.Tarjeta * (activeTerminal.commission_percent / 100);
+    return 0;
+  }, [activeMesa.paymentMethod, activeTerminal, totalBeforeComm, activeMesa.isPreventa, totalDeposit, isMixtoPay, mixPair, mixParts.Tarjeta]);
 
   // Bloqueo por método incompatible (QA crítico 2026-06-08): si CUALQUIER item
   // del carrito no acepta el método actual (solo-efectivo con Tarjeta, o
@@ -3858,16 +3965,26 @@ export function SellPage() {
 
   /**
    * Pago Mixto en una mesa con folio o preventa nueva (2026-11-23, autorizado
-   * por Pier): la transferencia de TODO el ticket, que `buildMixedCheckout`
-   * reparte entre folio, venta y preventa nueva. Null si el método no es Mixto;
-   * "invalid" si falta capturar una transferencia válida.
+   * por Pier; cualquier par desde 2026-11-28): el monto capturado de TODO el
+   * ticket, que `buildMixedCheckout` reparte entre folio, venta y preventa
+   * nueva. Null si el método no es Mixto; un mensaje si falta algo.
    */
-  const presaleMixtoInput = (): { cashMethodId: number; transferMethodId: number; transfer: number } | null | "invalid" => {
-    if (activeMesa.paymentMethod !== "Mixto") return null;
+  const presaleMixtoInput = (): {
+    input: ReturnType<typeof mixtoTablePayment>;
+    pair: MixPair;
+    captured: number;
+  } | null | { error: string } => {
+    if (activeMesa?.paymentMethod !== "Mixto") return null;
+    const pair = normalizeMixPair(activeMesa?.mixPair);
     const split = computeMixedSplit(currentPayAmount, transferAmount);
-    if (!split.valid) return "invalid";
-    return { cashMethodId: 1, transferMethodId: 4, transfer: split.transfer };
+    if (!split.valid) return { error: `Captura el monto ${capturedMethodOf(pair) === "Tarjeta" ? "con tarjeta" : "de la transferencia"} para el pago mixto.` };
+    if (mixHasCard(pair) && !activeTerminal) return { error: "Selecciona la terminal de la parte con tarjeta." };
+    return { input: mixtoTablePayment(pair, split.captured, activeTerminal?.id), pair, captured: split.captured };
   };
+
+  /** Desglose del ticket de un Mixto contra el total cobrado de verdad. */
+  const mixtoTicketBreakdown = (m: { pair: MixPair; captured: number }, total: number) =>
+    mixedBreakdown(m.pair, { captured: m.captured, rest: Math.round((total - m.captured) * 100) / 100, valid: true });
 
   const handleCheckout = async (opts?: { allowZero?: boolean }) => {
     if (!activeMesa.items.length) return;
@@ -3934,8 +4051,9 @@ export function SellPage() {
       const loadedOrderId = activeMesa.loadedPreSaleOrderId;
       const checkoutMesaId = activeMesa.id;
       const mixto = presaleMixtoInput();
-      if (mixto === "invalid") {
-        toast.error("Captura el monto de la transferencia para el pago mixto.");
+      if (mixto && "error" in mixto) {
+        toast.error(mixto.error);
+        if (mixHasCard(normalizeMixPair(activeMesa?.mixPair)) && !activeTerminal) openTerminalModal("Mixto");
         isCheckoutLockedRef.current = false;
         return;
       }
@@ -3962,7 +4080,7 @@ export function SellPage() {
           paymentMethodId: payMethodId,
           ...(activeMesa.paymentMethod === "Tarjeta" && activeMesa.selectedTerminalId
             ? { terminalId: activeMesa.selectedTerminalId } : {}),
-          ...(mixto ? { mixto } : {}),
+          ...(mixto ? { mixto: mixto.input } : {}),
           ...saleLineCtx,
           // ticketReceivedUsd ya viene gateado por usdApplied (simulación no viaja).
           cash: { received: parseFloat(cashReceived) || 0, receivedUsd: ticketReceivedUsd, exchangeRate: tc },
@@ -4062,11 +4180,8 @@ export function SellPage() {
           change: mixto
             ? (built.cash.change > 0 ? built.cash.change : undefined)
             : cashReceivedSnap > ticketTotal ? cashReceivedSnap - ticketTotal : undefined,
-          // Mixto (2026-11-23): el ticket enseña cuánto fue en efectivo y cuánto por transferencia.
-          ...(mixto ? { paymentBreakdown: [
-            { name: "Efectivo", amount: Math.round((built.amounts.total - mixto.transfer) * 100) / 100 },
-            { name: "Transferencia", amount: mixto.transfer },
-          ] } : {}),
+          // Mixto (2026-11-23): el ticket enseña cuánto fue por cada método.
+          ...(mixto ? { paymentBreakdown: mixtoTicketBreakdown(mixto, built.amounts.total) } : {}),
           ...(newOrderCode ? {
             preSaleCode: newOrderCode,
             preSaleItems: newCatalogItems.map(i => ({
@@ -4188,8 +4303,9 @@ export function SellPage() {
       };
       const payMethodId = PM_IDS[activeMesa.paymentMethod] ?? 1;
       const mixto = presaleMixtoInput();
-      if (mixto === "invalid") {
-        toast.error("Captura el monto de la transferencia para el pago mixto.");
+      if (mixto && "error" in mixto) {
+        toast.error(mixto.error);
+        if (mixHasCard(normalizeMixPair(activeMesa?.mixPair)) && !activeTerminal) openTerminalModal("Mixto");
         isCheckoutLockedRef.current = false;
         return;
       }
@@ -4216,7 +4332,7 @@ export function SellPage() {
           paymentMethodId: payMethodId,
           ...(activeMesa.paymentMethod === "Tarjeta" && activeMesa.selectedTerminalId
             ? { terminalId: activeMesa.selectedTerminalId } : {}),
-          ...(mixto ? { mixto } : {}),
+          ...(mixto ? { mixto: mixto.input } : {}),
           ...saleLineCtx,
           // ticketReceivedUsd ya viene gateado por usdApplied (simulación no viaja).
           cash: { received: parseFloat(cashReceived) || 0, receivedUsd: ticketReceivedUsd, exchangeRate: tc },
@@ -4308,10 +4424,7 @@ export function SellPage() {
           amountReceived: mixedReceived > 0 ? mixedReceived : undefined,
           ...(mixedReceivedUsd > 0 ? { amountReceivedUsd: mixedReceivedUsd } : {}),
           // Mismo fix USD/MXN que la rama de folio cargado.
-          ...(mixto ? { paymentBreakdown: [
-            { name: "Efectivo", amount: Math.round((built.amounts.total - mixto.transfer) * 100) / 100 },
-            { name: "Transferencia", amount: mixto.transfer },
-          ] } : {}),
+          ...(mixto ? { paymentBreakdown: mixtoTicketBreakdown(mixto, built.amounts.total) } : {}),
           change: (() => {
             if (mixedReceived <= 0) return undefined;
             if (mixto) return built.cash.change > 0 ? built.cash.change : undefined;
@@ -4353,10 +4466,11 @@ export function SellPage() {
       return;
     }
 
-    if (!isGiftOnlySale && activeMesa.paymentMethod === "Tarjeta" && !activeTerminal) {
+    if (!isGiftOnlySale && isCardPay && !activeTerminal) {
       toast.error("Selecciona una terminal antes de cobrar con tarjeta.", {
         style: { background: '#1a0a00', color: '#fbbf24', border: '1px solid #78350f' },
       });
+      if (isMixtoPay) openTerminalModal("Mixto");
       return;
     }
 
@@ -4372,12 +4486,13 @@ export function SellPage() {
       setIsProcessing(true);
 
       const PM_IDS: Record<string, number> = {
-        "Efectivo":     1,
-        "Dólares":      1,
-        "Tarjeta":      2,
-        "Transferencia": 4,
+        "Efectivo":     MIX_METHOD_IDS.Efectivo,
+        "Dólares":      MIX_METHOD_IDS.Efectivo,
+        "Tarjeta":      MIX_METHOD_IDS.Tarjeta,
+        "Transferencia": MIX_METHOD_IDS.Transferencia,
       };
       const paymentMethodId = PM_IDS[activeMesa.paymentMethod] ?? 1;
+      const mixPairSnapshot = normalizeMixPair(activeMesa?.mixPair);
 
       // Snapshot cart before clearing (for ticket)
       const cartSnapshot = activeMesa.items.map(ci => ticketItemFor(ci));
@@ -4391,12 +4506,12 @@ export function SellPage() {
         ? computeMixedSplit(total, transferAmount)
         : null;
       if (payMethodSnapshot === "Mixto" && !isGiftOnlySale && !mixedSnapshot?.valid) {
-        toast.error("Captura el monto de la transferencia para el pago mixto.");
+        toast.error(`Captura el monto ${capturedMethodOf(mixPairSnapshot) === "Tarjeta" ? "con tarjeta" : "de la transferencia"} para el pago mixto.`);
         return;
       }
-      // Solo Efectivo/Mixto usan campo recibido (incluye USD híbrido en MXN;
-      // Mixto no admite USD). Tarjeta/Transferencia siempre 0 (defensa).
-      const isCashPay = payMethodSnapshot === "Efectivo" || mixedSnapshot != null;
+      // Solo Efectivo y un Mixto con efectivo usan campo recibido (incluye USD
+      // híbrido en MXN; Mixto no admite USD). Tarjeta/Transferencia siempre 0 (defensa).
+      const isCashPay = payMethodSnapshot === "Efectivo" || (mixedSnapshot != null && mixHasCash(mixPairSnapshot));
       const receivedUsdSnapshot = payMethodSnapshot === "Efectivo" && usdAppliedRef.current
         ? (parseFloat(cashReceivedUsd) || 0) : 0;
       const receivedSnapshot    = isCashPay
@@ -4404,7 +4519,7 @@ export function SellPage() {
         : 0;
       // Cambio en MXN contra lo que se cobra EN EFECTIVO: el total, o solo la
       // porción efectivo cuando el pago es Mixto.
-      const cashDueSnapshot = mixedSnapshot?.valid ? mixedSnapshot.cashPortion : total;
+      const cashDueSnapshot = mixedSnapshot?.valid ? mixAmounts(mixPairSnapshot, mixedSnapshot).Efectivo : total;
       const changeSnapshot = receivedSnapshot > cashDueSnapshot ? receivedSnapshot - cashDueSnapshot : 0;
 
       // Items reales (no preventa-catálogo, no folio cargado). En esta rama
@@ -4427,14 +4542,12 @@ export function SellPage() {
         store_id: activeStore?.id ?? 0,
         register_session_id: cashSession?.id,
         ...(activeMesa.customerId ? { customer_id: Number(activeMesa.customerId) } : {}),
-        // Mixto → 2 renglones (efectivo + transferencia); el corte y los
-        // reportes ya agregan POR RENGLÓN de pago, así que solo la porción
-        // efectivo entra al "Debe haber" del cajón.
+        // Mixto → 2 renglones (el par elegido; la terminal solo en la
+        // tarjeta); el corte y los reportes ya agregan POR RENGLÓN de pago, así
+        // que solo la porción efectivo entra al "Debe haber" del cajón y la
+        // comisión sale solo de la parte con tarjeta.
         payments: mixedSnapshot?.valid
-          ? [
-              { payment_method_id: PM_IDS["Efectivo"]!, amount: mixedSnapshot.cashPortion },
-              { payment_method_id: PM_IDS["Transferencia"]!, amount: mixedSnapshot.transfer },
-            ]
+          ? mixedPayments(mixPairSnapshot, mixedSnapshot, activeMesa?.selectedTerminalId)
           : isGiftOnlySale
           ? [{ payment_method_id: PM_IDS["Efectivo"]!, amount: 0 }]
           : [{
@@ -4477,10 +4590,7 @@ export function SellPage() {
         paymentMethod: payMethodSnapshot,
         // Desglose por método para el ticket (solo se pinta cuando hay >1).
         ...(mixedSnapshot?.valid
-          ? { paymentBreakdown: [
-              { name: "Efectivo", amount: mixedSnapshot.cashPortion },
-              { name: "Transferencia", amount: mixedSnapshot.transfer },
-            ] }
+          ? { paymentBreakdown: mixedBreakdown(mixPairSnapshot, mixedSnapshot) }
           : {}),
         customerName: customerNameSnapshot,
         ...(customerPhoneSnapshot ? { customerPhone: customerPhoneSnapshot } : {}),
@@ -6093,7 +6203,13 @@ export function SellPage() {
                                 tarjeta" de un producto que SÍ la acepta manda
                                 al cajero a revisar lo que no es. */}
                             {blockedItems.find(x => x.item.lineId === item.lineId)?.motivo === "promo"
-                              ? `Promo solo ${activeMesa.paymentMethod === "Tarjeta" ? "efectivo" : "tarjeta"}`
+                              ? `Promo solo ${(() => {
+                                  // Mixto con tarjeta toca los dos lados: lo dice la promo.
+                                  const pid = lineCalcById[item.lineId]?.promoPart?.promoId;
+                                  const f = pid != null ? promoFlagsById[pid] : undefined;
+                                  if (activeMesa.paymentMethod === "Mixto" && f) return f.cash ? "efectivo" : "tarjeta";
+                                  return activeMesa.paymentMethod === "Tarjeta" ? "efectivo" : "tarjeta";
+                                })()}`
                               : `No acepta ${activeMesa.paymentMethod.toLowerCase()}`}
                           </span>
                         )}
@@ -6574,7 +6690,7 @@ export function SellPage() {
           {/* ── TOTAL FIJO (Joel 2026-07-30: "no veo el total, se pierde") —
               vive FUERA del scroll: nada de lo de abajo lo puede empujar. ── */}
           <div className="shrink-0 px-5 pt-4 pb-3 flex flex-col gap-2" style={{ borderBottom: "1px solid var(--td-panel-border)" }}>
-            {(discountAmt > 0 || surchargeAmt > 0 || (activeMesa.paymentMethod === "Tarjeta" && activeTerminal)) && (
+            {(discountAmt > 0 || surchargeAmt > 0 || (isCardPay && activeTerminal)) && (
               <div className="flex flex-col gap-0.5 pb-1" style={{ borderBottom: CARD_B }}>
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-[9px] font-black uppercase tracking-widest" style={{ color: TLO }}>Subtotal</p>
@@ -6596,10 +6712,10 @@ export function SellPage() {
                     <p className="text-sm font-black" style={{ color: "#F59E0B" }}>+{fmt(surchargeAmt)}</p>
                   </div>
                 )}
-                {activeMesa.paymentMethod === "Tarjeta" && activeTerminal && isAdmin && (
+                {isCardPay && activeTerminal && isAdmin && (
                   <div className="flex items-center justify-between gap-3">
                     <button
-                      onClick={() => setShowTerminalModal(true)}
+                      onClick={() => openTerminalModal(isMixtoPay ? "Mixto" : "Tarjeta")}
                       className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest transition-colors"
                       style={{ color: TLO }}
                       title="Comisión interna — la tienda absorbe, no se cobra al cliente"
@@ -6828,7 +6944,7 @@ export function SellPage() {
                           // mano), tarjeta (gris, la tienda absorbe comisión), activo (ámbar).
                           const { tone, label } = socioBadge({
                             eligible: !!activeMesa?.customerSocioEligible,
-                            isTarjeta: activeMesa?.paymentMethod === "Tarjeta",
+                            isTarjeta: isCardPay,
                             hasManualSocio: activeMesa.items.some(i =>
                               i.priceLevel === "b" && !i.isFromPreSale && i.sellingCatalogId == null && !i.isGift),
                           });
@@ -6945,7 +7061,11 @@ export function SellPage() {
                     // del cambio/falta (la porción efectivo, no el total) y se
                     // agrega el input de transferencia arriba. Sin dólares.
                     const isMixto       = isMixtoPay;
-                    const cashTarget    = isMixto ? mixedSplit.cashPortion : currentPayAmount;
+                    // Mixto sin efectivo (Tarjeta + Transferencia): no hay pesos que recibir.
+                    const showCash      = !isMixto || mixHasCash(mixPair);
+                    const cashTarget    = isMixto ? mixParts.Efectivo : currentPayAmount;
+                    const capturedName  = capturedMethodOf(mixPair);
+                    const restName      = restMethodOf(mixPair);
                     const receivedMxn   = parseFloat(cashReceived)    || 0;
                     const appliedUsd    = !isMixto && usdApplied ? (parseFloat(cashReceivedUsd) || 0) : 0;
                     const usdAsMxn      = appliedUsd * tc;
@@ -6959,17 +7079,54 @@ export function SellPage() {
                     return (
                       <div className="flex flex-col gap-2 flex-1 min-w-0">
 
-                        {/* ── TRANSFERENCIA (solo Mixto) — el cajero captura lo
-                            transferido; el resto se cobra en efectivo abajo. */}
+                        {/* ── MIXTO — el cajero elige los dos métodos (cualquier par
+                            desde 2026-11-28) y captura UN monto: la tarjeta si va
+                            en el par, si no la transferencia. El otro es el resto. */}
                         {isMixto && (
                           <div className="flex flex-col gap-2">
+                            <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Métodos del pago Mixto">
+                              {MIX_PAIRS.map(p => {
+                                const on = sameMixPair(p, mixPair);
+                                return (
+                                  <button
+                                    key={mixPairLabel(p)}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={on}
+                                    data-testid={`mixto-pair-${p[0]}-${p[1]}`}
+                                    onClick={() => setMixPair(p)}
+                                    className="rounded-xl px-1.5 py-2 text-[10px] font-black uppercase tracking-wide leading-tight transition-colors"
+                                    style={{
+                                      background: on ? "rgba(224,34,26,0.14)" : "var(--td-card-bg)",
+                                      border: `1px solid ${on ? "rgba(224,34,26,0.55)" : "var(--td-card-border)"}`,
+                                      color: on ? "var(--td-text-hi)" : "var(--td-text-md)",
+                                    }}
+                                  >{p[0]}<br />+ {p[1]}</button>
+                                );
+                              })}
+                            </div>
+                            {mixHasCard(mixPair) && (
+                              <button
+                                type="button"
+                                onClick={() => openTerminalModal("Mixto")}
+                                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] font-black uppercase tracking-wider transition-colors ${activeTerminal ? "" : "animate-pulse"}`}
+                                style={{
+                                  background: "var(--td-card-bg)",
+                                  border: `1px solid ${activeTerminal ? "var(--td-card-border)" : "rgba(255,170,0,0.55)"}`,
+                                  color: activeTerminal ? "var(--td-text-md)" : "#FFAA00",
+                                }}
+                              >
+                                <span className="flex items-center gap-1.5"><Smartphone size={12} /> {activeTerminal ? `Terminal: ${activeTerminal.name}` : "Elegir terminal"}</span>
+                                <ChevronDown size={10} className="opacity-60" />
+                              </button>
+                            )}
                             <div className="flex items-center justify-between gap-2">
                               <span className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest" style={{ color: TLO }}>
-                                Transferencia
+                                {capturedName === "Tarjeta" ? "Con tarjeta" : "Transferencia"}
                               </span>
                               {mixedSplit.valid && (
                                 <span className="text-[12px] font-black uppercase tracking-wider text-emerald-400 tabular-nums">
-                                  Efectivo: {fmt(mixedSplit.cashPortion)}
+                                  {restName}: {fmt(mixedSplit.rest)}
                                 </span>
                               )}
                             </div>
@@ -6981,6 +7138,7 @@ export function SellPage() {
                                 onChange={e => { setTransferAmount(e.target.value); transferTypedRef.current = true; }}
                                 placeholder="0.00"
                                 data-testid="mixto-transfer-input"
+                                aria-label={capturedName === "Tarjeta" ? "Monto con tarjeta" : "Monto por transferencia"}
                                 className="w-full text-center rounded-xl py-2 pl-10 pr-4 text-2xl font-black focus:outline-none transition-all tabular-nums"
                                 style={{ background: "var(--td-input-bg)", border: "2px solid var(--td-input-border)", color: "var(--td-input-text)" }}
                                 onFocus={e => { e.currentTarget.style.borderColor = "rgba(16,185,129,0.55)"; }}
@@ -6989,21 +7147,23 @@ export function SellPage() {
                                   if (transferTypedRef.current) {
                                     transferTypedRef.current = false;
                                     const v = parseFloat(e.currentTarget.value) || 0;
-                                    if (v > 0) pushPayLog(`Transferencia $${v.toLocaleString("es-MX")}`, "info");
+                                    if (v > 0) pushPayLog(`${capturedName} $${v.toLocaleString("es-MX")}`, "info");
                                   }
                                 }}
                               />
                             </div>
                             {mixedSplit.reason === "empty" && (
                               <p className="text-[11px] font-bold" style={{ color: TLO }}>
-                                Captura cuánto transfirió el cliente — el resto se cobra en efectivo.
+                                {capturedName === "Tarjeta"
+                                  ? `Captura cuánto pasa con tarjeta — el resto se cobra en ${restName.toLowerCase()}.`
+                                  : "Captura cuánto transfirió el cliente — el resto se cobra en efectivo."}
                               </p>
                             )}
                             {!mixedSplit.valid && mixedSplit.reason !== "empty" && (
                               <p className="text-[11px] font-bold text-red-400">
                                 {mixedSplit.reason === "exceeds"
-                                  ? "Debe ser menor al total — si todo es por transferencia, usa el método Transferencia."
-                                  : "El monto transferido debe ser mayor a $0."}
+                                  ? `Debe ser menor al total — si todo es con ${capturedName.toLowerCase()}, usa ese método.`
+                                  : "El monto debe ser mayor a $0."}
                               </p>
                             )}
                           </div>
@@ -7011,6 +7171,7 @@ export function SellPage() {
 
                         {/* ── PESOS — el único input inline. Los dólares se
                             atienden en la CALCULADORA (botón de al lado). */}
+                        {showCash && (
                         <div className="flex flex-col gap-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest" style={{ color: TLO }}>
@@ -7121,6 +7282,8 @@ export function SellPage() {
                             </div>
                         </div>
 
+                        )}
+
                         {/* (El chip verde "US$X recibidos" se fusionó al desglose del
                             RECIBIDO — Joel 2026-07-30: los dólares salían 3 veces.
                             Editar/Quitar viven ahora en esa línea.) */}
@@ -7132,7 +7295,7 @@ export function SellPage() {
                             igual en la vista de pesos que en la de dólares.
                             En Mixto solo aparece con split válido (el objetivo
                             del cambio es la porción efectivo). ──── */}
-                        {(isMixto ? mixedSplit.valid : currentPayAmount > 0) && (
+                        {showCash && (isMixto ? mixedSplit.valid : currentPayAmount > 0) && (
                           <div
                             className={`rounded-xl px-4 py-3 flex flex-col gap-2 border-2 ${cambio >= 0 ? "bg-emerald-500/12 border-emerald-500/35" : "bg-red-500/12 border-red-500/35"}`}
                           >
@@ -7310,13 +7473,13 @@ export function SellPage() {
                                 <SlidersHorizontal size={13} />
                               </button>
                             )}
-                            {active === "Tarjeta" && (
+                            {(active === "Tarjeta" || (active === "Mixto" && mixHasCard(mixPair))) && (
                               // Decisión Joel 2026-06-12: el nombre de la terminal NO
                               // cabe sin apretar todo → el botón dice solo "Tarjeta" y
                               // la terminal queda como icono compacto: lectora + ✓ verde
                               // si hay asignada (nombre en tooltip), ⚠ ámbar si falta.
                               <button
-                                onClick={(e) => { e.stopPropagation(); setPaymentMenuOpen(false); setShowTerminalModal(true); }}
+                                onClick={(e) => { e.stopPropagation(); setPaymentMenuOpen(false); openTerminalModal(active === "Mixto" ? "Mixto" : "Tarjeta"); }}
                                 className={`px-2.5 border-l flex items-center gap-1 transition-colors shrink-0 ${activeTerminal ? "" : "animate-pulse"}`}
                                 style={{ borderColor: "var(--td-card-border)", color: activeTerminal ? "var(--td-text-md)" : "#FFAA00" }}
                                 onMouseEnter={e => { e.currentTarget.style.background = "var(--td-hover-bg)"; }}
@@ -7366,8 +7529,7 @@ export function SellPage() {
                                   const blockedTitle = (() => {
                                     const primero = bloqueados[0];
                                     if (!primero) return undefined;
-                                    const esCard = pm === "Tarjeta";
-                                    const culpaProducto = (esCard ? primero.product.allow_card === false : primero.product.allow_cash === false);
+                                    const culpaProducto = productBlocksSides(primero, paymentSides(pm, activeMesa?.mixPair));
                                     const resto = bloqueados.length > 1 ? ` (y ${bloqueados.length - 1} más)` : "";
                                     if (culpaProducto) {
                                       return `No disponible: "${primero.product.name}" no acepta ${pm}.${resto}`;
@@ -7526,9 +7688,9 @@ export function SellPage() {
                       const hasAnyCash    = receivedMxn > 0 || receivedUsd > 0;
                       // Mixto: el faltante se mide contra la porción efectivo, y
                       // sin un monto de transferencia válido no hay cobro posible.
-                      const cashTarget    = isMixtoPay ? mixedSplit.cashPortion : currentPayAmount;
+                      const cashTarget    = isMixtoPay ? mixParts.Efectivo : currentPayAmount;
                       const mixtoInvalid  = isMixtoPay && !mixedSplit.valid;
-                      const isInsufficient = (activeMesa.paymentMethod === "Efectivo" || isMixtoPay)
+                      const isInsufficient = (activeMesa.paymentMethod === "Efectivo" || (isMixtoPay && mixHasCash(mixPair)))
                         && hasAnyCash && totalReceived < cashTarget;
                       // El bloqueo por método va PRIMERO: antes el botón se
                       // quedaba gris diciendo "Cobrar", sin decir por qué, y el
@@ -7536,7 +7698,9 @@ export function SellPage() {
                       // inalcanzable, porque un botón disabled no dispara clic.
                       const label = isProcessing ? "Procesando..."
                         : payBlocked ? `No se puede con ${activeMesa.paymentMethod}`
-                        : mixtoInvalid ? "Captura transferencia"
+                        : mixtoInvalid ? (capturedMethodOf(mixPair) === "Tarjeta" ? "Captura tarjeta" : "Captura transferencia")
+                        // Sin deshabilitar: el clic abre el selector de terminal.
+                        : mixNeedsTerminal ? "Elige terminal"
                         : isInsufficient ? `Faltan ${fmt(cashTarget - totalReceived)}`
                         : activeMesa.loadedPreSaleOrderId
                           ? (newItemsSubtotal > 0 ? "Cobrar" : "Liquidar")

@@ -18,6 +18,7 @@ import type {
   SaleLineSurchargeInput,
 } from "@tadaima/api";
 import { lineCommentPayload } from "./lineComment";
+import { MIX_METHOD_IDS } from "./mixedPayment";
 import { presaleDiscountPayload } from "./presaleDiscount";
 import { needsPaymentList, splitTablePayment, type TablePayment } from "./presalePayments";
 import { computeLoadedFolioChargeAmount } from "./promo";
@@ -160,11 +161,12 @@ export interface MixedCheckoutBuildInput<L extends CheckoutCartLine> extends Sal
   /** Solo con tarjeta. Desde 2026-11-23 también viaja en el folio y la preventa nueva. */
   terminalId?: number | undefined;
   /**
-   * Pago Mixto (efectivo + transferencia) de todo el ticket. Desde 2026-11-23
-   * (autorizado por Pier) también con folio y preventa nueva: la transferencia
-   * se reparte entre los bloques (`splitTablePayment`).
+   * Pago Mixto de todo el ticket (cualquier par desde 2026-11-28; ver
+   * `mixtoTablePayment`). Desde 2026-11-23 (autorizado por Pier) también con
+   * folio y preventa nueva: el monto capturado se reparte entre los bloques
+   * (`splitTablePayment`).
    */
-  mixto?: { cashMethodId: number; transferMethodId: number; transfer: number } | undefined;
+  mixto?: Omit<Extract<TablePayment, { kind: "mixto" }>, "kind"> | undefined;
   cash: {
     /** Pesos entregados. */
     received: number;
@@ -253,8 +255,11 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
 
   const receivedUsd = Math.max(0, input.cash.receivedUsd);
   const received = round2(Math.max(0, input.cash.received) + receivedUsd * input.cash.exchangeRate);
-  // En Mixto el efectivo solo cubre la parte que no fue transferencia.
-  const cashDue = input.mixto ? round2(Math.max(0, total - input.mixto.transfer)) : total;
+  // En Mixto el efectivo solo cubre su parte: el resto, si el resto es
+  // efectivo (lo capturado nunca lo es); si el par no lleva efectivo, nada.
+  const cashDue = input.mixto
+    ? input.mixto.rest.methodId === MIX_METHOD_IDS.Efectivo ? round2(Math.max(0, total - input.mixto.capturedAmount)) : 0
+    : total;
   const change = received > cashDue ? round2(received - cashDue) : 0;
 
   const payload: MixedCheckoutInput = {
@@ -279,9 +284,11 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
         items: saleItems,
         // Una parte regular solo de regalos ($0) se cobra con un pago de $0.
         payments: saleRows.length > 0 ? saleRows : [{
-          payment_method_id: input.mixto ? input.mixto.cashMethodId : input.paymentMethodId,
+          payment_method_id: input.mixto ? input.mixto.rest.methodId : input.paymentMethodId,
           amount: regularNet,
-          ...(!input.mixto && input.terminalId != null ? { terminal_id: input.terminalId } : {}),
+          ...(input.mixto
+            ? input.mixto.rest.terminalId != null ? { terminal_id: input.mixto.rest.terminalId } : {}
+            : input.terminalId != null ? { terminal_id: input.terminalId } : {}),
         }],
         // Dólares físicos y TC usado (Historial, corte y reporte); efectivo
         // entregado y cambio de TODO el ticket, para el ticket y el detalle.

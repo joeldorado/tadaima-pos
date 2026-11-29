@@ -105,7 +105,7 @@ export async function cancelSale(id: number, input: CancelSaleInput): Promise<Ca
 // ─── Corregir el método de pago (2026-09-30) ─────────────────────────────────
 
 export interface CorrectSalePaymentsInput {
-  /** Un método (Efectivo/Tarjeta/Transferencia) o Mixto = Efectivo + Transferencia; misma suma. */
+  /** Un método (Efectivo/Tarjeta/Transferencia) o Mixto = dos de ellos (cualquier par); misma suma. */
   payments: Array<{ payment_method_id: number; amount: number; terminal_id?: number | null }>
   /** Obligatorio (mín. 3 caracteres): queda en el log. */
   reason: string

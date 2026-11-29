@@ -14,8 +14,8 @@ class PaymentMethod extends Model
     public function stores(): BelongsToMany
     {
         return $this->belongsToMany(Store::class, 'store_payment_methods')
-                    ->withPivot('active')
-                    ->withTimestamps();
+            ->withPivot('active')
+            ->withTimestamps();
     }
 
     /**
@@ -42,6 +42,23 @@ class PaymentMethod extends Model
         return str_contains($name, 'efectivo')
             || str_contains($name, 'dolar')
             || str_contains($name, 'dólar');
+    }
+
+    /**
+     * Tipo de método para las reglas de forma del pago (Mixto, corregir pago):
+     * 'tarjeta' | 'dolares' | 'efectivo' | 'transferencia' | 'otro'.
+     */
+    public function kind(): string
+    {
+        $name = mb_strtolower((string) $this->name);
+
+        return match (true) {
+            $this->isCard() => 'tarjeta',
+            str_contains($name, 'dolar') || str_contains($name, 'dólar') => 'dolares',
+            $this->isCashLike() => 'efectivo',
+            str_contains($name, 'transfer') => 'transferencia',
+            default => 'otro',
+        };
     }
 
     /**

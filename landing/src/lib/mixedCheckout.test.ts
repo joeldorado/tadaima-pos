@@ -258,7 +258,7 @@ describe("buildMixedCheckout — el cobro de una mesa con folio en UNA llamada",
   it("mixto: la transferencia se reparte y cada bloque suma su monto", () => {
     const { payload, amounts } = buildMixedCheckout({
       ...base, lines: [figura, funda, preventaNueva],
-      mixto: { cashMethodId: 1, transferMethodId: 4, transfer: 550 },
+      mixto: { rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 550 },
     });
     expect(amounts.total).toBe(1150);
     // Un bloque que cae todo en transferencia viaja con los campos de siempre, con SU método.
@@ -274,11 +274,35 @@ describe("buildMixedCheckout — el cobro de una mesa con folio en UNA llamada",
   it("mixto: el cambio es contra la parte en efectivo, no contra el total", () => {
     const built = buildMixedCheckout({
       ...base, lines: [figura, funda, preventaNueva],
-      mixto: { cashMethodId: 1, transferMethodId: 4, transfer: 550 },
+      mixto: { rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 550 },
       cash: { received: 700, receivedUsd: 0, exchangeRate: 18 },
     });
     // 1,150 − 550 de transferencia = 600 en efectivo; entregó 700.
     expect(built.cash.change).toBe(100);
+  });
+
+  it("mixto efectivo + tarjeta: la terminal viaja solo con la tarjeta y el cambio es contra el efectivo", () => {
+    const built = buildMixedCheckout({
+      ...base, lines: [figura, funda, preventaNueva],
+      mixto: { rest: { methodId: 1 }, captured: { methodId: 2, terminalId: 7 }, capturedAmount: 550 },
+      cash: { received: 700, receivedUsd: 0, exchangeRate: 18 },
+    });
+    expect(built.payload.liquidation?.payments).toEqual([{ amount: 400, payment_method_id: 2, terminal_id: 7 }]);
+    expect(built.payload.sale?.payments).toEqual([
+      { amount: 100, payment_method_id: 1 },
+      { amount: 150, payment_method_id: 2, terminal_id: 7 },
+    ]);
+    expect(built.cash.change).toBe(100);
+  });
+
+  it("mixto tarjeta + transferencia: sin efectivo no hay cambio", () => {
+    const built = buildMixedCheckout({
+      ...base, lines: [figura, funda, preventaNueva],
+      mixto: { rest: { methodId: 4 }, captured: { methodId: 2, terminalId: 7 }, capturedAmount: 550 },
+      cash: { received: 0, receivedUsd: 0, exchangeRate: 18 },
+    });
+    expect(built.cash.change).toBe(0);
+    expect(built.payload.new_order).toMatchObject({ advance_amount: 500, payment_method_id: 4 });
   });
 
   it("dólares: recibido en pesos (USD × TC) y cambio contra TODO el ticket", () => {

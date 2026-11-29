@@ -2483,9 +2483,21 @@ export function SalesPage() {
 
   const methodsBreakdown = useMemo(() => {
     const map: Record<string, number> = { Efectivo: 0, Tarjeta: 0, Dólares: 0, Transferencia: 0 };
+    // Por pago, no por el primero (2026-11-28): una venta Mixta (p. ej.
+    // Efectivo + Tarjeta) reparte su total entre sus métodos. Proporcional a lo
+    // pagado para que una venta con cancelación parcial sume su total vigente.
     filteredSales.forEach(s => {
-      const m = getPaymentMethodName(s);
-      map[m] = (map[m] || 0) + s.total;
+      const payments = s.payments ?? [];
+      const paid = payments.reduce((a, p) => a + Number(p.amount || 0), 0);
+      if (payments.length === 0 || paid <= 0) {
+        const m = getPaymentMethodName(s);
+        map[m] = (map[m] || 0) + s.total;
+        return;
+      }
+      payments.forEach(p => {
+        const m = shortMethodName(p.payment_method?.name ?? "Efectivo");
+        map[m] = (map[m] || 0) + s.total * (Number(p.amount || 0) / paid);
+      });
     });
     return map;
   }, [filteredSales]);

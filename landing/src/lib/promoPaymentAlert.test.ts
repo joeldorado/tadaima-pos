@@ -43,6 +43,11 @@ describe("buildPromoPaymentAlert", () => {
     }
   });
 
+  it("Mixto con tarjeta: quien llama decide qué método conserva la promo", () => {
+    expect(buildPromoPaymentAlert(1, "Mixto", [TOPLOADER], LINES, "Efectivo")?.keepMethod).toBe("Efectivo");
+    expect(buildPromoPaymentAlert(1, "Mixto", [TOPLOADER], LINES, "Tarjeta")?.keepMethod).toBe("Tarjeta");
+  });
+
   it("varias promos bloqueadas: nombra la primera, cuenta el resto y suma el ahorro", () => {
     const alert = buildPromoPaymentAlert(2, "Tarjeta", [ETB, TOPLOADER], LINES);
 
