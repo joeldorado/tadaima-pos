@@ -4,6 +4,18 @@
 
 ---
 
+### Sesión 2026-11-28 (b) — Reporte del Día parte la venta Mixta con tarjeta (PR #125) — rev tadaima-00175-mar
+
+**Origen:** revisando si los reportes cuadran con el Mixto con tarjeta (sesión de arriba).
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00173-bih`. **Sin migración.** Al regresar, una venta Mixta con tarjeta vuelve a salir entera en «Ventas con tarjeta».
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00173-bih=100 --project tadaimapos --region us-east1`
+
+- **Problema:** el Reporte del Día mandaba ENTERA a «Ventas con tarjeta» cualquier venta con un pago con tarjeta. Con $50 efectivo + $100 tarjeta: Venta $150 con comisión $3.50 («Venta × %» no cuadraba), «Ventas normales» sin los $50 y distinto a la pestaña Tarjeta del Excel. Los totales (comisión, IVA, neto) sí estaban bien.
+- **Arreglo:** `cardShareOf` + `accSaleItems({ shareOf })` en `landing/src/lib/dailyCorte.ts`: se reparten piezas (2 decimales), venta y costo proporcional a lo pagado con tarjeta; la comisión completa va a la tabla Tarjeta. Venta solo con tarjeta o sin tarjeta: igual que antes.
+- **Validación:** vitest 1073 ✓ (4 nuevas); local con $50 ef + $100 tj y $90 tj + $60 transf → Efectivo $110, Tarjeta $190 con comisión $6.65 (3.5%), total $300. Candidato y dominio: `/`, `/caja`, `/tadaimaus/` 200, API 401 sin token, sin errores en logs.
+- **En prod 2026-11-28 (Tijuana).**
+
 ### Sesión 2026-11-28 — Pago Mixto con cualquier par: efectivo, tarjeta, transferencia (PR #123) — rev tadaima-00173-bih
 
 **Origen:** pedido de la tienda: «¿habría manera de que el pago mixto se pueda elegir entre efectivo, tarjeta o transferencia?».
