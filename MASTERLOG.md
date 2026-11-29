@@ -4,6 +4,36 @@
 
 ---
 
+### Sesión 2026-11-28 (b) — Reporte del Día parte la venta Mixta con tarjeta (PR #125) — rev tadaima-00175-mar
+
+**Origen:** revisando si los reportes cuadran con el Mixto con tarjeta (sesión de arriba).
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00173-bih`. **Sin migración.** Al regresar, una venta Mixta con tarjeta vuelve a salir entera en «Ventas con tarjeta».
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00173-bih=100 --project tadaimapos --region us-east1`
+
+- **Problema:** el Reporte del Día mandaba ENTERA a «Ventas con tarjeta» cualquier venta con un pago con tarjeta. Con $50 efectivo + $100 tarjeta: Venta $150 con comisión $3.50 («Venta × %» no cuadraba), «Ventas normales» sin los $50 y distinto a la pestaña Tarjeta del Excel. Los totales (comisión, IVA, neto) sí estaban bien.
+- **Arreglo:** `cardShareOf` + `accSaleItems({ shareOf })` en `landing/src/lib/dailyCorte.ts`: se reparten piezas (2 decimales), venta y costo proporcional a lo pagado con tarjeta; la comisión completa va a la tabla Tarjeta. Venta solo con tarjeta o sin tarjeta: igual que antes.
+- **Validación:** vitest 1073 ✓ (4 nuevas); local con $50 ef + $100 tj y $90 tj + $60 transf → Efectivo $110, Tarjeta $190 con comisión $6.65 (3.5%), total $300. Candidato y dominio: `/`, `/caja`, `/tadaimaus/` 200, API 401 sin token, sin errores en logs.
+- **En prod 2026-11-28 (Tijuana).**
+
+### Sesión 2026-11-28 — Pago Mixto con cualquier par: efectivo, tarjeta, transferencia (PR #123) — rev tadaima-00173-bih
+
+**Origen:** pedido de la tienda: «¿habría manera de que el pago mixto se pueda elegir entre efectivo, tarjeta o transferencia?».
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00170-rir`. **Sin migración.** Al regresar, Caja vuelve a ofrecer solo Efectivo + Transferencia; las ventas que ya se cobraron con otro par quedan bien guardadas (son renglones normales en `payments`).
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00170-rir=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió:** el Mixto acepta Efectivo + Transferencia, **Efectivo + Tarjeta** o **Tarjeta + Transferencia** en ventas, preventas (anticipo/liquidación) y «Corregir pago». Se captura un monto (tarjeta si va en el par, si no transferencia); el otro método es el resto. Terminal solo en el renglón de tarjeta; comisión solo de esa parte.
+- **Decisiones de Joel:** con tarjeta en el par, toda la venta a precio Normal (el socio lo pierde); el Reporte del Día manda la venta entera a «Ventas con tarjeta».
+- **Backend:** `PresalePayments::assertMixto` (cualquier par, sin dólares), `SalePaymentCorrectionService::ALLOWED_SHAPES`, `PaymentMethod::kind()`, filtro `mixto` por tipos de método (`SalesController::MIXTO_KINDS_SQL`). `POST /sales` no cambió.
+- **Front:** `landing/src/lib/mixedPayment.ts` (par, reparto, pagos, comisión), Caja con botones de par y chip de terminal, `CorrectPaymentModal` con par, Flujo semanal de Ventas por pago.
+- **Validación:**
+  - phpunit 1081 ✓ (tras rebase); Postgres 17 local en tests de pago y filtro ✓; vitest 1069 ✓; type-check sin errores nuevos; `vite build` ✓.
+  - Caja local: $50 efectivo + $100 tarjeta → comisión $3.50 solo en el renglón de tarjeta; $90 tarjeta + $60 transferencia → comisión $3.15, sin efectivo.
+  - Candidato y dominio tras promover: `/`, `/caja`, `/tadaimaus/` 200, API 401 sin token, sin errores en logs de la revisión.
+- **Pendientes:** prueba en tienda con terminal real; el servidor no exige `terminal_id` en un renglón con tarjeta (Caja sí); la app móvil no conoce el Mixto con tarjeta; la captura de la guía in-app es la vieja.
+- **En prod 2026-11-28 (Tijuana).**
+
 ### Sesión 2026-11-24 (d) — Sin 502 al arrancar una instancia: nginx espera a php-fpm (PR #121) — rev tadaima-00170-rir
 
 **Origen:** en la prueba del candidato de la sesión (c) salieron 5 × 502 cuando arrancó la 2.ª instancia; en el incidente de Traslados hubo 32.
