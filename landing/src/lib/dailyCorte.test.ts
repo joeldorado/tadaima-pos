@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accSaleItems, type CorteSale, type CorteSaleItem } from "./dailyCorte";
+import { accSaleItems, cardShareOf, type CorteSale, type CorteSaleItem } from "./dailyCorte";
 
 const fechaOf = (s: CorteSale): string => (s.sold_at ?? s.created_at).slice(0, 10);
 
@@ -116,5 +116,64 @@ describe("accSaleItems — agrupación y comisión", () => {
       sale([item({ name: "Cable", price: 200, quantity: 3, cost: 50 })], { commission_amount: 12 }),
     ], { fechaOf });
     expect(rows[0]).toMatchObject({ comision: 0, costo: 150, tieneCosto: true, venta: 600 });
+  });
+});
+
+describe("Mixto con tarjeta (2026-11-28): la venta se parte entre normales y tarjeta", () => {
+  const pay = (name: string, amount: number) => ({ amount, payment_method: { name } });
+  const tables = (sales: CorteSale[]) => ({
+    normales: accSaleItems(sales.filter(s => cardShareOf(s) < 1), { fechaOf, shareOf: s => 1 - cardShareOf(s) }),
+    tarjeta: accSaleItems(sales.filter(s => cardShareOf(s) > 0), { fechaOf, withComision: true, shareOf: cardShareOf }),
+  });
+
+  it("cardShareOf: solo tarjeta = 1, sin tarjeta = 0, mixto = lo pagado con tarjeta", () => {
+    expect(cardShareOf({ payments: [pay("Tarjeta Débito", 150)] })).toBe(1);
+    expect(cardShareOf({ payments: [pay("Efectivo", 100), pay("Transferencia", 50)] })).toBe(0);
+    expect(cardShareOf({ payments: [pay("Efectivo", 50), pay("Tarjeta Débito", 100)] })).toBeCloseTo(2 / 3, 10);
+    expect(cardShareOf({ payments: [] })).toBe(0);
+    expect(cardShareOf({ payments: [pay("Tarjeta Crédito", 0)] })).toBe(1);
+  });
+
+  it("$50 efectivo + $100 tarjeta: $50 a normales, $100 a tarjeta con TODA la comisión", () => {
+    const venta = sale(
+      [item({ name: "Cable", price: 150, quantity: 1, cost: 60 })],
+      { commission_amount: 3.5, payments: [pay("Efectivo", 50), pay("Tarjeta Débito", 100)] },
+    );
+    const { normales, tarjeta } = tables([venta]);
+    expect(normales[0]!.venta).toBeCloseTo(50, 6);
+    expect(normales[0]!.cantidad).toBe(0.33);
+    expect(normales[0]!.costo).toBeCloseTo(20, 6);
+    expect(normales[0]!.comision).toBe(0);
+    expect(tarjeta[0]!.venta).toBeCloseTo(100, 6);
+    expect(tarjeta[0]!.cantidad).toBe(0.67);
+    expect(tarjeta[0]!.costo).toBeCloseTo(40, 6);
+    expect(tarjeta[0]!.comision).toBeCloseTo(3.5, 6);
+    // Entre las dos tablas suman la venta completa; P. Unit sigue siendo el de la pieza.
+    expect(normales[0]!.venta + tarjeta[0]!.venta).toBeCloseTo(150, 6);
+    expect(tarjeta[0]!.precioUnit).toBe(150);
+  });
+
+  it("venta solo con tarjeta o sin tarjeta: igual que antes, entera en su tabla", () => {
+    const soloTarjeta = sale([item({ name: "Funko", price: 500, quantity: 2 })], {
+      commission_amount: 35, payments: [pay("Tarjeta Débito", 1000)],
+    });
+    const efectivo = sale([item({ name: "Funko", price: 500, quantity: 1 })], {
+      payments: [pay("Efectivo", 300), pay("Transferencia", 200)],
+    });
+    const { normales, tarjeta } = tables([soloTarjeta, efectivo]);
+    expect(tarjeta).toHaveLength(1);
+    expect(tarjeta[0]).toMatchObject({ cantidad: 2, venta: 1000, comision: 35 });
+    expect(normales).toHaveLength(1);
+    expect(normales[0]).toMatchObject({ cantidad: 1, venta: 500, comision: 0 });
+  });
+
+  it("tarjeta + transferencia: la transferencia va a normales", () => {
+    const venta = sale([item({ name: "Cable", price: 150, quantity: 1 })], {
+      commission_amount: 3.15, payments: [pay("Tarjeta Débito", 90), pay("Transferencia", 60)],
+    });
+    const { normales, tarjeta } = tables([venta]);
+    expect(normales[0]!.venta).toBeCloseTo(60, 6);
+    expect(tarjeta[0]!.venta).toBeCloseTo(90, 6);
+    expect(tarjeta[0]!.comision).toBeCloseTo(3.15, 6);
   });
 });

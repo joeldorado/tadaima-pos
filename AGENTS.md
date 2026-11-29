@@ -166,8 +166,10 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   resto; el efectivo siempre es el resto y conserva su cálculo de cambio. La terminal va solo en el
   renglón de tarjeta y la comisión sale **solo de la parte con tarjeta**. Si el par lleva Tarjeta,
   toda la venta va a precio **Normal** (el socio lo pierde, igual que con Tarjeta sola), y producto
-  y promo deben aceptar los dos lados. El Reporte del Día manda la venta entera a «Ventas con
-  tarjeta» (decisión de Joel). Lógica en `landing/src/lib/mixedPayment.ts`; candados del servidor en
+  y promo deben aceptar los dos lados. El Reporte del Día parte esa venta
+  entre «Ventas normales» y «Ventas con tarjeta» proporcional a lo pagado con tarjeta, con toda la comisión
+  en la tabla Tarjeta, igual que el Excel de Reportes (`cardShareOf` en `landing/src/lib/dailyCorte.ts`,
+  2026-11-28). Una venta solo con tarjeta o sin tarjeta queda entera como siempre. Lógica en `landing/src/lib/mixedPayment.ts`; candados del servidor en
   `PresalePayments::assertMixto` y `SalePaymentCorrectionService::ALLOWED_SHAPES` (`POST /sales`
   nunca tuvo regla de forma). El campo de la mesa se sigue llamando `transferAmount` por los
   carritos guardados: es el monto capturado.
