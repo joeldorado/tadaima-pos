@@ -1,6 +1,7 @@
 // Tablas por producto del Excel de Ventas (Efectivo, Tarjeta, Transferencias,
 // cada una normal o solo Manga) · Preventas · Devoluciones. TOTAL, IVA, neto y
 // utilidad van como FÓRMULAS de Excel (con el valor ya calculado).
+import { isTomoLine } from "@/lib/productKind";
 import type { GroupedProduct, PresaleFolioRow, PresaleRow } from "./reportTypes";
 import { fmt, fmtDate } from "./reportFormat";
 import {
@@ -21,13 +22,16 @@ export const isTransferMethod = (n: string): boolean =>
 export const isCashLike = (n: string): boolean =>
   ["efectivo", "cash", "dolar", "dólar", "usd"].some((k) => lc(n).includes(k));
 
-// Manga Nacional = productos dados de alta como tomo (product_type 'manga').
+// Manga Nacional = tomos (product_type 'manga') y paquetes de tomos (2026-11-30, `isTomoLine`).
 const MANGA_BLUE = "1D4ED8";
 const MANGA_FILL = fill("DBEAFE");
-export const isManga = (g: GroupedProduct): boolean => g.product_type === "manga";
+export const isManga = (g: GroupedProduct): boolean => isTomoLine(g);
 const cellNameManga: CellStyle = { font: font({ bold: true, color: MANGA_BLUE }), alignment: align("left", "middle", true) };
 
-export const displayName = (g: GroupedProduct) => (g.show_cost_tag ? `${g.name} · Costo ${fmt(g.cost_tag ?? 0)}` : g.name);
+/** Un paquete lleva su SKU junto al nombre (2026-11-30): «Paquete Frieren 1-3 (PAQT-0001)». */
+const nameWithSku = (g: GroupedProduct): string => (g.product_type === "bundle" && g.sku ? `${g.name} (${g.sku})` : g.name);
+
+export const displayName = (g: GroupedProduct) => (g.show_cost_tag ? `${nameWithSku(g)} · Costo ${fmt(g.cost_tag ?? 0)}` : nameWithSku(g));
 
 /** Piezas y venta del producto cobradas con los métodos que cumplen `pred`. */
 function methodPart(g: GroupedProduct, pred: (name: string) => boolean): { qty: number; revenue: number } {

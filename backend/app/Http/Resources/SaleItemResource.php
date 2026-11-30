@@ -97,6 +97,10 @@ class SaleItemResource extends JsonResource
                         'name' => $this->product->name,
                         'sku'  => $this->product->sku,
                         'product_type' => $this->product->product_type,
+                        // 2026-11-30: paquete de tomos ('manga') vs de productos; null si no es paquete.
+                        'bundle_kind' => $this->product->product_type === \App\Models\Product::TYPE_BUNDLE
+                            ? \App\Support\BundleKind::normalize($this->product->bundle_kind)
+                            : null,
                         // Mismo valor que `product_image` arriba (snapshot
                         // congelado, con fallback a la imagen actual del
                         // catálogo) — se repite aquí para no romper a quien

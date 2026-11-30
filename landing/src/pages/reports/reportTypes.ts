@@ -1,6 +1,6 @@
 // Tipos compartidos por los generadores de reporte (Excel y PDF), extraídos de
 // ReportsPage.tsx para poder separar la lógica de exportación en archivos aparte.
-import type { InventoryReport, TopProductsReport, CustomersReport, Store as StoreType, SupplyMovementRecord, IncomeMovementRecord, ProductType } from "@tadaima/api";
+import type { InventoryReport, TopProductsReport, CustomersReport, Store as StoreType, SupplyMovementRecord, IncomeMovementRecord, ProductType, BundleKind } from "@tadaima/api";
 
 export type TabId = "ventas" | "inventario" | "productos" | "clientes";
 
@@ -35,6 +35,8 @@ export interface GroupedProduct {
   pre_sale_utilidad?: number;
   commission_amount?: number;
   product_type?: ProductType;
+  /** Solo paquetes (2026-11-30): 'manga' = paquete de tomos → va en Manga Nacional (`isTomoLine`). */
+  bundle_kind?: BundleKind | null;
   /** Descuentos v2: total descontado por PROMO (NxM/mayoreo) del producto en el rango. */
   promo_total?: number;
   /** Descuentos v2: total descontado por DESCUENTO MANUAL del producto en el rango. */

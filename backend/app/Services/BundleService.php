@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Support\BundleCodes;
 use App\Support\BundleCost;
+use App\Support\BundleKind;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +57,7 @@ final class BundleService
     /**
      * @param array{
      *   name:string, description?:?string, sku?:?string, barcode?:?string,
-     *   active?:bool, catalog_visible?:bool,
+     *   active?:bool, catalog_visible?:bool, bundle_kind?:?string,
      *   prices:array<string,float|int|string|null>,
      *   components:list<array{product_id:int|string, quantity:int|string}>
      * } $data
@@ -65,17 +66,18 @@ final class BundleService
     {
         $clientSku = $this->cleanCode($data['sku'] ?? null);
         $clientBarcode = $this->cleanCode($data['barcode'] ?? null);
+        $kind = BundleKind::normalize(isset($data['bundle_kind']) ? (string) $data['bundle_kind'] : null);
 
         for ($attempt = 1; $attempt <= self::CREATE_ATTEMPTS; $attempt++) {
             // Los códigos se calculan FUERA de la transacción: en Postgres una
             // violación unique aborta toda la transacción, así que el reintento
             // envuelve DB::transaction completo.
-            $sku = $clientSku ?? BundleCodes::nextSku();
+            $sku = $clientSku ?? BundleCodes::nextSku($kind);
             $barcode = $clientBarcode ?? BundleCodes::generateBarcode();
 
             try {
-                return DB::transaction(function () use ($data, $user, $sku, $barcode) {
-                    $components = $this->loadAndValidateComponents($data['components']);
+                return DB::transaction(function () use ($data, $user, $sku, $barcode, $kind) {
+                    $components = $this->loadAndValidateComponents($data['components'], $kind);
 
                     $bundle = Product::create([
                         'name' => trim((string) $data['name']),
@@ -84,6 +86,7 @@ final class BundleService
                         'description' => $this->cleanText($data['description'] ?? null),
                         'active' => (bool) ($data['active'] ?? true),
                         'product_type' => Product::TYPE_BUNDLE,
+                        'bundle_kind' => $kind,
                         'catalog_visible' => (bool) ($data['catalog_visible'] ?? false),
                     ]);
 
@@ -100,6 +103,7 @@ final class BundleService
                         meta: [
                             'sku' => $bundle->sku,
                             'barcode' => $bundle->barcode,
+                            'bundle_kind' => $kind,
                             'components' => $components->map(fn (array $c) => ['product_id' => $c['product']->id, 'quantity' => $c['quantity']])->values()->all(),
                             'cost' => $cost,
                         ],
@@ -158,7 +162,7 @@ final class BundleService
             if (array_key_exists('components', $data) && $data['components'] !== null) {
                 $this->assertCompositionEditable($locked);
                 $old = $locked->bundleItems()->get()->map(fn (ProductBundleItem $i) => ['product_id' => $i->component_product_id, 'quantity' => $i->quantity])->values()->all();
-                $components = $this->loadAndValidateComponents($data['components'], $locked->id);
+                $components = $this->loadAndValidateComponents($data['components'], BundleKind::of($locked), $locked->id);
                 $locked->bundleItems()->delete();
                 $this->writeComponents($locked, $components);
                 $componentsDiff = [
@@ -565,12 +569,13 @@ final class BundleService
 
     /**
      * Valida y carga los componentes: existen, activos, no son paquetes, ≥ 2
-     * distintos, qty ≥ 1. Dedup por product_id sumando cantidades.
+     * distintos, qty ≥ 1, y del tipo del paquete (tomos en paquete de tomos,
+     * sin tomos en paquete de productos). Dedup por product_id sumando cantidades.
      *
      * @param list<array{product_id:int|string, quantity:int|string}> $raw
      * @return Collection<int, array{product:Product, quantity:int}>
      */
-    private function loadAndValidateComponents(array $raw, ?int $selfId = null): Collection
+    private function loadAndValidateComponents(array $raw, string $kind, ?int $selfId = null): Collection
     {
         $wanted = [];
         $order = [];
@@ -607,6 +612,9 @@ final class BundleService
             }
             if (! $product->active) {
                 throw new \DomainException("El producto «{$product->name}» está inactivo y no puede ir en un paquete.");
+            }
+            if (($kindError = BundleKind::componentError($kind, $product)) !== null) {
+                throw new \DomainException($kindError);
             }
             $out->push(['product' => $product, 'quantity' => $wanted[$pid]]);
         }

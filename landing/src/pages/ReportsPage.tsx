@@ -30,7 +30,8 @@ import {
 } from "./reports/buildReportData";
 import { isCardMethod, isCashLike, isTransferMethod } from "./reports/excelTopTables";
 import { queryKeys } from "@/lib/queryKeys";
-import type { SalesReport, InventoryReport, TopProductsReport, CustomersReport, ProductType } from "@tadaima/api";
+import type { SalesReport, InventoryReport, TopProductsReport, CustomersReport, ProductType, BundleKind } from "@tadaima/api";
+import { isMangaBundle, isTomoLine } from "@/lib/productKind";
 import type { SaleDetail, Store as StoreType, PreSaleOrder } from "@tadaima/api";
 import { DateRangePicker } from "@/components/ui/DateRangePicker";
 import { MultiDatePicker } from "@/components/ui/MultiDatePicker";
@@ -142,6 +143,8 @@ interface GroupedProduct {
   pre_sale_utilidad?: number;
   commission_amount?: number;
   product_type?: ProductType;
+  /** Solo paquetes (2026-11-30): 'manga' = paquete de tomos → va en Manga Nacional. */
+  bundle_kind?: BundleKind | null;
   /** Split por costo: producto base (para reagrupar variantes del mismo producto). */
   base_product_id?: number | string;
   /** Split por costo: el costo unitario de ESTE renglón (para el badge). */
@@ -455,8 +458,9 @@ export function ReportsPage() {
     return { bruto, comision, iva, neto, profit, costo, cantidad };
   }, [groupedProducts]);
 
-  const regularProducts = useMemo(() => groupedProducts.filter(p => p.product_type !== 'manga'), [groupedProducts]);
-  const tomoProducts = useMemo(() => groupedProducts.filter(p => p.product_type === 'manga'), [groupedProducts]);
+  // Manga Nacional = tomos y paquetes de tomos (2026-11-30, `isTomoLine`).
+  const regularProducts = useMemo(() => groupedProducts.filter(p => !isTomoLine(p)), [groupedProducts]);
+  const tomoProducts = useMemo(() => groupedProducts.filter(p => isTomoLine(p)), [groupedProducts]);
 
   // Tomo nacional vs importado statistics summary (any tomo is a manga)
   const tomoSummary = useMemo(() => {
@@ -571,6 +575,9 @@ export function ReportsPage() {
               {isExpanded ? <ChevronDown size={fontS + 1} style={{ color: TM }} /> : <ChevronRight size={fontS + 1} style={{ color: TM }} />}
               <div className="flex flex-col">
                 <span>{prod.name}</span>
+                {isMangaBundle(prod) ? (
+                  <span style={{ fontSize: 9, color: "#4499FF", fontWeight: 800, letterSpacing: "0.04em", textTransform: "uppercase" }}>Paquete de tomos</span>
+                ) : null}
                 {prod.sku && prod.sku !== "PREVENTA" ? (
                   <span style={{ fontSize: 9, color: TM, fontWeight: 600, letterSpacing: "0.04em" }}>SKU: {prod.sku}</span>
                 ) : null}

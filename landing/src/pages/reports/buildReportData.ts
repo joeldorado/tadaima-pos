@@ -11,6 +11,7 @@ import type { SaleDetail, PreSaleOrder, PreSaleOrderPayment } from "@tadaima/api
 import { toLocalYmd } from "@/lib/date";
 import { allocatePresalePayments, paymentLiquidatesLine, sumByLine } from "@/lib/presaleAllocation";
 import { isLegacyGlobalDiscountSale, saleItemNet } from "@/lib/saleItemNet";
+import { isTomoLine } from "@/lib/productKind";
 import type { AdjustmentEntry, BenefitBucket, GroupedProduct, PresaleFolioRow, PresaleRow, ReportPaymentBreakdown } from "./reportTypes";
 import { assignCategories, categoryOf, compareCategories } from "./reportCategories";
 
@@ -320,6 +321,7 @@ export function buildGroupedProducts(
             price_breakdown: {},
             commission_amount: 0,
             product_type: item.product?.product_type ?? 'product',
+            bundle_kind: item.product?.bundle_kind ?? null,
           });
         }
 
@@ -443,6 +445,7 @@ export function buildGroupedProducts(
                   price: Number(ci.price || 0),
                   cost: unitCost,
                   product_type: ci.product_type ?? 'product',
+                  bundle_kind: ci.bundle_kind ?? null,
                   is_gift: isGift,
                 };
               })
@@ -456,6 +459,7 @@ export function buildGroupedProducts(
                 price: Number(item.price || 0),
                 cost: Number(item.cost ?? item.product?.cost ?? 0),
                 product_type: item.product?.product_type ?? 'product',
+                bundle_kind: item.product?.bundle_kind ?? null,
                 is_gift: Boolean(item.is_gift),
               }));
 
@@ -502,6 +506,7 @@ export function buildGroupedProducts(
                 price_breakdown: {},
                 commission_amount: 0,
                 product_type: cItem.product_type,
+                bundle_kind: cItem.bundle_kind,
               });
             }
 
@@ -687,8 +692,8 @@ export function buildGroupedProducts(
       // Primero por categoría A-Z (cada consumidor agrupa con groupProductsByCategory).
       const byCategory = compareCategories(categoryOf(a), categoryOf(b));
       if (byCategory !== 0) return byCategory;
-      const aIsManga = a.product_type === "manga";
-      const bIsManga = b.product_type === "manga";
+      const aIsManga = isTomoLine(a);
+      const bIsManga = isTomoLine(b);
       if (aIsManga && !bIsManga) return 1;  // Mangas go to the bottom
       if (!aIsManga && bIsManga) return -1; // Non-mangas stay at the top
       const ba = a.base_product_id ?? a.id, bb = b.base_product_id ?? b.id;

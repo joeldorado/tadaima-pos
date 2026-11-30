@@ -5851,7 +5851,7 @@ export function SellPage() {
                                   Tomo {p.volume_number}
                                 </span>
                               )}
-                              {p.product_type === "bundle" && <BundleBadge />}
+                              {p.product_type === "bundle" && <BundleBadge kind={p.bundle_kind ?? null} />}
                               {/* Promo NxM vigente — el cajero la ve ANTES de agregar (QA Joel 2026-07-16) */}
                               {(p.active_promotions?.length ?? 0) > 0 && (() => {
                                 const pool = (p.active_promotions ?? []);
@@ -6131,7 +6131,7 @@ export function SellPage() {
                           angostas baja justo debajo en vez de comerse el nombre. */}
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                         <h3 className={`${compactCart ? "text-lg" : "text-base"} font-black truncate leading-tight min-w-0 max-w-full`} style={{ color: THI }}>{item.product.name}</h3>
-                        {item.product.product_type === "bundle" && <BundleBadge small />}
+                        {item.product.product_type === "bundle" && <BundleBadge small kind={item.product.bundle_kind ?? null} />}
                         {/* Regalo (2026-10-31): va en $0. Tocarlo edita la nota o lo quita. */}
                         {item.isGift && (
                           <button

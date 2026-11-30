@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Services\BundleAvailability;
 use App\Services\BundleService;
 use App\Support\BundleCost;
+use App\Support\BundleKind;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,7 +43,7 @@ class BundlesController extends Controller
     ) {
     }
 
-    /** GET /bundles?store_id=&search=&active=&page=&per_page= */
+    /** GET /bundles?store_id=&search=&active=&bundle_kind=product|manga&page=&per_page= */
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -56,6 +57,14 @@ class BundlesController extends Controller
         $query = $this->baseQuery()
             ->when($request->filled('search'), fn (Builder $q) => $q->search((string) $request->get('search')))
             ->when($request->has('active'), fn (Builder $q) => $q->where('active', $request->boolean('active')))
+            // 2026-11-30: pestañas Productos / Tomos. NULL (paquetes viejos) = productos.
+            ->when($request->filled('bundle_kind'), function (Builder $q) use ($request) {
+                if (BundleKind::normalize((string) $request->get('bundle_kind')) === BundleKind::MANGA) {
+                    $q->where('bundle_kind', BundleKind::MANGA);
+                } else {
+                    $q->where(fn (Builder $w) => $w->whereNull('bundle_kind')->orWhere('bundle_kind', '!=', BundleKind::MANGA));
+                }
+            })
             ->orderByDesc('active')
             ->orderBy('name')
             ->orderBy('id');

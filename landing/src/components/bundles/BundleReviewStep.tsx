@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
-import type { BundleStoreAvailability, Store } from "@tadaima/api";
+import type { BundleKind, BundleStoreAvailability, Store } from "@tadaima/api";
+import { kindCopy } from "@/lib/bundlePicker";
 import type { BundleViewer } from "@/hooks/queries/useBundles";
 import { parseMoney, totalPieces, type BundleDraft } from "@/lib/bundleDraft";
 import { ProductThumb } from "@/components/promos/ProductPickerRows";
@@ -12,6 +13,8 @@ import { pluralize } from "./bundleTokens";
 
 interface BundleReviewStepProps {
   draft: BundleDraft;
+  /** Paquete de productos o de tomos (2026-11-30), solo para el texto. */
+  kind?: BundleKind;
   photoUrl: string | null;
   availability: readonly BundleStoreAvailability[];
   previewLoading: boolean;
@@ -23,7 +26,8 @@ interface BundleReviewStepProps {
 }
 
 /** Paso 3: resumen, cuántos se pueden armar por tienda y "¿armar ahora?". */
-export function BundleReviewStep({ draft, photoUrl, availability, previewLoading, previewError, clientMax, viewer, stores, onChange }: BundleReviewStepProps) {
+export function BundleReviewStep({ draft, photoUrl, availability, previewLoading, previewError, clientMax, viewer, stores, onChange, kind = "product" }: BundleReviewStepProps) {
+  const copy = kindCopy(kind);
   const price = parseMoney(draft.price1) || 0;
   const socioPrice = draft.price2.trim() ? parseMoney(draft.price2) : Number.NaN;
   const storeRow = draft.buildStoreId != null ? availability.find(r => r.store_id === draft.buildStoreId) ?? null : null;
@@ -61,7 +65,7 @@ export function BundleReviewStep({ draft, photoUrl, availability, previewLoading
           <p className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>
             {fmtMoney(price)}
             {Number.isFinite(socioPrice) && socioPrice > 0 && <span style={{ color: PRICE_LEVEL_COLORS.b, fontWeight: 800 }}> · Socio {fmtMoney(socioPrice)}</span>}
-            {" · "}{pluralize(draft.components.length, "producto", "productos")} · {pluralize(totalPieces(draft.components), "pieza", "piezas")}
+            {" · "}{pluralize(draft.components.length, copy.one, copy.many)} · {pluralize(totalPieces(draft.components), "pieza", "piezas")}
             {draft.sku ? ` · SKU ${draft.sku}` : ""}
           </p>
           <p className="mt-1 truncate text-[13px] font-semibold" style={{ color: TEXT_MD }}>

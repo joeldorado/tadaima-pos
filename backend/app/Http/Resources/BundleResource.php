@@ -95,6 +95,8 @@ class BundleResource extends JsonResource
         return [
             'id' => $this->id,
             'product_type' => 'bundle',
+            // 2026-11-30: 'product' (paquete de productos) o 'manga' (paquete de tomos). NULL viejo = product.
+            'bundle_kind' => \App\Support\BundleKind::normalize($this->bundle_kind),
             'name' => $this->name,
             'sku' => $this->sku,
             'barcode' => $this->barcode,

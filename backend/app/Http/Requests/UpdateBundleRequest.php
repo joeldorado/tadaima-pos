@@ -40,7 +40,8 @@ class UpdateBundleRequest extends FormRequest
 
     public function withValidator(Validator $validator): void
     {
-        $validator->after(fn (Validator $v) => $this->validateComponentProducts($v, (int) $this->route('id')));
+        $id = (int) $this->route('id');
+        $validator->after(fn (Validator $v) => $this->validateComponentProducts($v, $id, $this->kindOfBundle($id)));
     }
 
     public function messages(): array

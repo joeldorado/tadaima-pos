@@ -246,7 +246,7 @@
     "title": "Paquetes (combos de productos)",
     "category": "Inventario",
     "icon": "package",
-    "summary": "Junta 2 o más productos en un paquete con su propio precio y código; se arma con las piezas de la tienda y se vende en Caja como uno solo.",
+    "summary": "Junta 2 o más productos (o 2 o más tomos) en un paquete con su propio precio y código; se arma con las piezas de la tienda y se vende en Caja como uno solo.",
     "keywords": [
       "paquete",
       "paquetes",
@@ -260,23 +260,82 @@
       "PAQ",
       "precio del paquete",
       "costo del paquete",
-      "preguntas frecuentes"
+      "preguntas frecuentes",
+      "paquete de tomos",
+      "PAQT",
+      "tomos",
+      "manga nacional"
     ],
     "tourId": "paquetes",
-    "updatedAt": "2026-10-14",
+    "updatedAt": "2026-11-30",
     "sections": [
       {
         "heading": "Qué es un paquete",
         "blocks": [
           {
             "kind": "prose",
-            "text": "Un paquete junta 2 o más productos distintos (por ejemplo 2 tomos + 1 figura) y se vende como UN solo producto, con su propio nombre, precio, clave (PAQ-0001) y código de barras. Tiene stock propio: primero se arma con las piezas de la tienda y después se vende. Así el inventario de piezas sueltas y el de paquetes siempre cuadra."
+            "text": "Un paquete junta 2 o más productos distintos (por ejemplo 2 figuras + 1 llavero) y se vende como UN solo producto, con su propio nombre, precio, clave (PAQ-0001) y código de barras. Tiene stock propio: primero se arma con las piezas de la tienda y después se vende. Así el inventario de piezas sueltas y el de paquetes siempre cuadra."
           },
           {
             "kind": "callout",
             "tone": "gold",
             "title": "Primero se arma, luego se vende",
             "text": "Crear un paquete no mueve inventario. Armarlo convierte piezas en paquetes. Venderlo baja solo el paquete: las piezas ya bajaron al armar."
+          }
+        ]
+      },
+      {
+        "heading": "Paquetes de tomos",
+        "blocks": [
+          {
+            "kind": "prose",
+            "text": "Paquetes tiene dos pestañas: «Productos» y «Tomos». Los paquetes de tomos funcionan igual que los de productos (asistente, armar, desarmar, etiqueta y venta en Caja), pero van aparte para no revolver: un paquete de tomos lleva solo tomos y un paquete de productos no lleva tomos."
+          },
+          {
+            "kind": "table",
+            "head": [
+              "",
+              "Paquete de productos",
+              "Paquete de tomos"
+            ],
+            "rows": [
+              [
+                "Dónde se crea",
+                "Paquetes → pestaña Productos",
+                "Paquetes → pestaña Tomos"
+              ],
+              [
+                "Qué lleva",
+                "Solo productos (figuras, accesorios, etc.)",
+                "Solo tomos"
+              ],
+              [
+                "Clave",
+                "PAQ-0001, PAQ-0002…",
+                "PAQT-0001, PAQT-0002… (su propia cuenta)"
+              ],
+              [
+                "En Caja",
+                "Píldora morada «Paquete»",
+                "Píldora azul «Paquete de tomos»"
+              ],
+              [
+                "En Reportes, Excel y PDF",
+                "Con los productos, con su nombre y clave",
+                "En el bloque Manga Nacional, con su nombre y clave"
+              ],
+              [
+                "En Estadística",
+                "Chip «Productos»",
+                "Chip «Mangas»"
+              ]
+            ]
+          },
+          {
+            "kind": "callout",
+            "tone": "gold",
+            "title": "Los paquetes que ya existían",
+            "text": "Se quedan como paquetes de productos, aunque alguno traiga tomos. Se pueden seguir vendiendo y editando (nombre, precio, foto). Si quieres que salga en Manga Nacional, crea uno nuevo en la pestaña Tomos y desactiva el anterior."
           }
         ]
       },
@@ -404,7 +463,7 @@
             "kind": "callout",
             "tone": "info",
             "title": "¿Cuántos puedo armar?",
-            "text": "Para cada producto se suma lo que hay en Exhibición y en Bodega de la tienda y se divide entre las piezas que lleva el paquete; manda el que alcance para menos. Ejemplo: el paquete lleva 2 Tomo A + 1 Figura B, y hay 16 Tomo A (alcanza para 8) y 7 Figura B (alcanza para 7): puedes armar 7. Si pides más de lo que alcanza, no se arma ninguno y el sistema te dice qué producto falta."
+            "text": "Para cada producto se suma lo que hay en Exhibición y en Bodega de la tienda y se divide entre las piezas que lleva el paquete; manda el que alcance para menos. Ejemplo: el paquete lleva 2 Figura A + 1 Llavero B, y hay 16 Figura A (alcanza para 8) y 7 Llavero B (alcanza para 7): puedes armar 7. Si pides más de lo que alcanza, no se arma ninguno y el sistema te dice qué producto falta."
           },
           {
             "kind": "callout",
@@ -419,7 +478,7 @@
         "blocks": [
           {
             "kind": "prose",
-            "text": "El paquete lleva 2 Tomo A + 1 Figura B. Así cambian las existencias de una tienda paso a paso:"
+            "text": "El paquete lleva 2 Figura A + 1 Llavero B. Así cambian las existencias de una tienda paso a paso:"
           },
           {
             "kind": "table",
@@ -433,7 +492,7 @@
             ],
             "rows": [
               [
-                "Tomo A · Exhibición",
+                "Figura A · Exhibición",
                 "6",
                 "0",
                 "0",
@@ -441,7 +500,7 @@
                 "2"
               ],
               [
-                "Tomo A · Bodega",
+                "Figura A · Bodega",
                 "10",
                 "6",
                 "6",
@@ -449,7 +508,7 @@
                 "6"
               ],
               [
-                "Figura B · Exhibición",
+                "Llavero B · Exhibición",
                 "3",
                 "0",
                 "0",
@@ -457,7 +516,7 @@
                 "1"
               ],
               [
-                "Figura B · Bodega",
+                "Llavero B · Bodega",
                 "4",
                 "2",
                 "2",
@@ -484,7 +543,7 @@
           },
           {
             "kind": "prose",
-            "text": "Al armar 5 se necesitan 10 Tomo A (6 de Exhibición + 4 de Bodega) y 5 Figura B (3 + 2). Al vender, las piezas no se tocan. El Desarmar 1 regresa las piezas a Exhibición. El valor del inventario no cambia al armar: las piezas se convierten en paquetes al mismo costo."
+            "text": "Al armar 5 se necesitan 10 Figura A (6 de Exhibición + 4 de Bodega) y 5 Llavero B (3 + 2). Al vender, las piezas no se tocan. El Desarmar 1 regresa las piezas a Exhibición. El valor del inventario no cambia al armar: las piezas se convierten en paquetes al mismo costo."
           }
         ]
       },
@@ -503,7 +562,7 @@
             ],
             "rows": [
               [
-                "Piezas sueltas: 2 × Tomo A a $120 + 1 × Figura B a $380",
+                "Piezas sueltas: 2 × Figura A a $120 + 1 × Llavero B a $380",
                 "$620"
               ],
               [
@@ -605,6 +664,10 @@
                 "Usa los productos sueltos."
               ],
               [
+                "Tomos y productos no se revuelven en un mismo paquete",
+                "Arma los tomos en la pestaña Tomos y los demás productos en la pestaña Productos. Si escaneas un tomo en un paquete de productos (o al revés), el asistente te avisa."
+              ],
+              [
                 "No se vende sin armar",
                 "Ármalo desde Paquetes; en Caja aparece «Sin armar · ve a Paquetes»."
               ],
@@ -626,7 +689,7 @@
               ],
               [
                 "En reportes cuenta el paquete, no sus piezas",
-                "Los tomos o figuras que van dentro no se suman como vendidos."
+                "Las piezas que van dentro no se suman como vendidas."
               ]
             ]
           },
@@ -684,7 +747,7 @@
               ],
               [
                 "¿Cómo lo cobro en Caja?",
-                "Como cualquier producto: escaneando su etiqueta, tecleando su clave (PAQ-0001…) o buscándolo por nombre."
+                "Como cualquier producto: escaneando su etiqueta, tecleando su clave (PAQ-0001…, o PAQT-0001… si es de tomos) o buscándolo por nombre."
               ],
               [
                 "¿Y si el cliente devuelve el paquete?",
@@ -697,6 +760,10 @@
               [
                 "¿El ticket dice qué trae el paquete?",
                 "No: imprime el nombre del paquete y su precio. Conviene que el nombre diga lo que incluye."
+              ],
+              [
+                "¿Por qué un paquete de tomos sale en Manga Nacional?",
+                "Porque solo lleva tomos. En Reportes, Excel y PDF aparece en ese bloque con su nombre y su clave PAQT-, y en Estadística con el chip «Mangas»."
               ]
             ]
           }
@@ -729,7 +796,7 @@
                 "El paquete queda sin costo y no verás su utilidad. Captura el costo de todas sus piezas."
               ],
               [
-                "¿En los reportes veo cuántos tomos se vendieron dentro de paquetes?",
+                "¿En los reportes veo cuántas piezas se vendieron dentro de paquetes?",
                 "No. El reporte muestra el paquete como el producto vendido; las piezas que trae no se suman como ventas."
               ],
               [

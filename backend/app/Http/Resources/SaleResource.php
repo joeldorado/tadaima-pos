@@ -68,7 +68,7 @@ class SaleResource extends JsonResource
                     $products = \App\Models\Product::query()
                         ->with(['categories' => fn ($q) => $q->select('product_categories.id', 'product_categories.name')])
                         ->whereIn('id', $productIds)
-                        ->get(['id', 'product_type'])
+                        ->get(['id', 'product_type', 'bundle_kind'])
                         ->keyBy('id');
                     $productTypes = $products->map(fn ($p) => $p->product_type)->all();
                     return collect($itemSnapshots)->map(fn ($i) => [
@@ -87,6 +87,9 @@ class SaleResource extends JsonResource
                         'is_gift'      => (bool) ($i['is_gift'] ?? false),
                         'cost'         => ($canViewCost && isset($i['cost']) && $i['cost'] !== null) ? (float) $i['cost'] : null,
                         'product_type' => isset($i['product_id']) ? ($productTypes[$i['product_id']] ?? 'product') : 'product',
+                        'bundle_kind'  => isset($i['product_id'], $products[$i['product_id']]) && $products[$i['product_id']]->product_type === \App\Models\Product::TYPE_BUNDLE
+                            ? \App\Support\BundleKind::normalize($products[$i['product_id']]->bundle_kind)
+                            : null,
                         'categories'   => isset($i['product_id'], $products[$i['product_id']])
                             ? $products[$i['product_id']]->categories->pluck('name')->values()->all()
                             : [],

@@ -9,6 +9,7 @@ import { AMBER, CARD_BG, CARD_BORDER, GRAY, GREEN, TEXT_HI, TEXT_MD, fmtMoney, t
 import { PRICE_LEVEL_COLORS } from "@/lib/priceLevels";
 import { BuildablePill, BundleStoreTable } from "./BundleAvailability";
 import { BundleCardMenu } from "./BundleCardMenu";
+import { kindCopy } from "@/lib/bundlePicker";
 import { pluralize } from "./bundleTokens";
 import type { BundleViewer } from "@/hooks/queries/useBundles";
 
@@ -37,6 +38,7 @@ export function BundleCard({
   bundle, viewer, storeId, toggling,
   onAssemble, onDisassemble, onLabel, onDetail, onEdit, onToggleActive, onDelete,
 }: BundleCardProps) {
+  const copy = kindCopy(bundle.bundle_kind);
   const [open, setOpen] = useState(false);
   const price = bundle.prices.price_1 ?? 0;
   const socioPrice = bundle.prices.price_2;
@@ -71,7 +73,7 @@ export function BundleCard({
             )}
           </div>
           <p className="mt-0.5 text-[14px] font-semibold tabular-nums" style={{ color: TEXT_MD }}>
-            SKU {bundle.sku}{bundle.barcode ? ` · ${bundle.barcode}` : ""} · {pluralize(bundle.components_count, "producto", "productos")} · {pluralize(totalPieces(bundle), "pieza", "piezas")}
+            SKU {bundle.sku}{bundle.barcode ? ` · ${bundle.barcode}` : ""} · {pluralize(bundle.components_count, copy.one, copy.many)} · {pluralize(totalPieces(bundle), "pieza", "piezas")}
           </p>
           <p className="mt-1 text-[17px] font-black" style={{ color: TEXT_HI }}>
             {fmtMoney(price)}
@@ -108,7 +110,7 @@ export function BundleCard({
               icon={<ChevronDown size={18} aria-hidden style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 150ms" }} />}
               data-testid={`toggle-components-${bundle.id}`}
             >
-              {open ? "Ocultar productos" : `Ver los ${bundle.components_count} productos`}
+              {open ? `Ocultar ${copy.many}` : `Ver los ${bundle.components_count} ${copy.many}`}
             </PromoButton>
           </CollapsibleTrigger>
           {canOperate && (

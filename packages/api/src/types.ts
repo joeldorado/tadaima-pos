@@ -5,6 +5,12 @@
  */
 export type ProductType = 'product' | 'manga' | 'bundle'
 
+/**
+ * Tipo de paquete (2026-11-30): 'product' = paquete de productos (PAQ-0001),
+ * 'manga' = paquete de tomos (PAQT-0001). No se revuelven. Solo viaja en paquetes.
+ */
+export type BundleKind = 'product' | 'manga'
+
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 export interface User {
@@ -83,6 +89,8 @@ export interface Product {
   images: Array<{ id: number; image_path: string; url: string; sort_order: number }>
   /** Discriminador producto normal vs tomo de librería (default 'product'). */
   product_type?: ProductType
+  /** Solo en paquetes: de productos o de tomos (2026-11-30). */
+  bundle_kind?: BundleKind
   /** Promos NxM VIGENTES (Fase 3) — el motor de Caja elige la mejor por línea. */
   active_promotions?: ActiveProductPromotion[]
   created_at: string
@@ -419,6 +427,8 @@ export interface SaleItemDetail {
    */
   product: {
     id: number; name: string; sku: string; cost?: number | null; product_type?: ProductType
+    /** Solo en paquetes: 'manga' = paquete de tomos (va con Manga Nacional en reportes). */
+    bundle_kind?: BundleKind | null
     /** Nombres de sus categorías en orden (solo en el listado `GET /sales`, para reportes). */
     categories?: string[]
     /** Primera imagen del producto, snapshot de la venta (2026-10-10). */
@@ -491,6 +501,7 @@ export interface SaleDetail {
     /** cost_at_sale del item cancelado (snapshot ADR-015). Solo para admin/can_view_cost; null si no. */
     cost?: number | null
     product_type?: ProductType
+    bundle_kind?: BundleKind | null
     /** Categorías del producto, en orden (2026-10-03, para agrupar el reporte). */
     categories?: string[]
   }>

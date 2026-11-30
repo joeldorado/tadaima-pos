@@ -12,6 +12,7 @@ import {
   isEmptyBundleDraft,
   MAX_QTY,
   nextSku,
+  skuPrefixFor,
   parseMoney,
   removeComponent,
   setQuantity,
@@ -197,6 +198,7 @@ describe("draftToInput", () => {
     expect(input).toEqual({
       name: "Paquete Saiyajin",
       description: null,
+      bundle_kind: "product",
       prices: { price_1: 450.5, price_2: null, price_3: null, price_4: null, price_5: null },
       components: [{ product_id: 1, quantity: 1 }, { product_id: 2, quantity: 1 }],
     });
@@ -217,9 +219,21 @@ describe("draftToInput", () => {
   });
 });
 
+describe("paquete de tomos (2026-11-30)", () => {
+  it("draftToInput manda bundle_kind manga", () => {
+    expect(draftToInput(validDraft({}), "manga").bundle_kind).toBe("manga");
+  });
+  it("el SKU sugerido usa PAQT con su propia cuenta", () => {
+    expect(skuPrefixFor("manga")).toBe("PAQT");
+    expect(skuPrefixFor("product")).toBe("PAQ");
+    expect(nextSku(["PAQ-0009", "PAQT-0002"], skuPrefixFor("manga"))).toBe("PAQT-0003");
+    expect(nextSku(["PAQ-0009", "PAQT-0002"], skuPrefixFor("product"))).toBe("PAQ-0010");
+  });
+});
+
 describe("draftFromBundle", () => {
   const bundle: Bundle = {
-    id: 7, product_type: "bundle", name: "Paquete Saiyajin", sku: "PAQ-0007", barcode: "4006381333931",
+    id: 7, product_type: "bundle", bundle_kind: "product", name: "Paquete Saiyajin", sku: "PAQ-0007", barcode: "4006381333931",
     description: "Combo", active: true, catalog_visible: false,
     prices: { price_1: 450, price_2: 400, price_3: null, price_4: null, price_5: null },
     image: null, images: [], components_count: 2, suggested_price_sum: 550,

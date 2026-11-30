@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProductLight } from "@tadaima/api";
-import { filterPickerPool, isPickable, pickerDisplayName, visibleStock } from "./bundlePicker";
+import { filterPickerPool, isPickable, kindCopy, pickerDisplayName, visibleStock, wrongKindMessage } from "./bundlePicker";
 
 const base: ProductLight = {
   id: 1, name: "Figura Goku", sku: "FIG-1", barcode: null, active: true, category_id: 10, category_ids: [10],
@@ -26,7 +26,14 @@ describe("isPickable", () => {
     expect(isPickable(p({}))).toBe(true);
     expect(isPickable(p({ product_type: "bundle" }))).toBe(false);
     expect(isPickable(p({ active: false }))).toBe(false);
-    expect(isPickable(p({ product_type: "manga" }))).toBe(true);
+  });
+  it("tomos y productos no se revuelven (2026-11-30)", () => {
+    expect(isPickable(p({ product_type: "manga" }))).toBe(false);
+    expect(isPickable(p({ product_type: "manga" }), "product")).toBe(false);
+    expect(isPickable(p({ product_type: "manga" }), "manga")).toBe(true);
+    expect(isPickable(p({ product_type: "product" }), "manga")).toBe(false);
+    expect(isPickable(p({ product_type: "bundle" }), "manga")).toBe(false);
+    expect(isPickable(p({ product_type: "manga", active: false }), "manga")).toBe(false);
   });
 });
 
@@ -45,6 +52,11 @@ describe("filterPickerPool", () => {
     expect(filterPickerPool(pool, { query: "b-1", categoryId: null, hasStore: true }).map(x => x.id)).toEqual([3]);
     expect(filterPickerPool(pool, { query: "album", categoryId: null, hasStore: true }).map(x => x.id)).toEqual([2]);
   });
+  it("un paquete de tomos solo ofrece tomos", () => {
+    const conTomos = [...pool, p({ id: 6, name: "Tomo 1 Frieren", sku: "T-1", product_type: "manga" })];
+    expect(filterPickerPool(conTomos, { query: "", categoryId: null, hasStore: true, kind: "manga" }).map(x => x.id)).toEqual([6]);
+    expect(filterPickerPool(conTomos, { query: "", categoryId: null, hasStore: true }).map(x => x.id)).not.toContain(6);
+  });
   it("filtra por categoría y por 'sin categoría'", () => {
     expect(filterPickerPool(pool, { query: "", categoryId: 1, hasStore: true }).map(x => x.id)).toEqual([1]);
     expect(filterPickerPool(pool, { query: "", categoryId: "none", hasStore: true }).map(x => x.id)).toEqual([3]);
@@ -55,5 +67,22 @@ describe("pickerDisplayName", () => {
   it("agrega el tomo cuando existe", () => {
     expect(pickerDisplayName({ name: "Naruto", volume_number: 3 })).toBe("Naruto Vol. 3");
     expect(pickerDisplayName({ name: "Naruto", volume_number: null })).toBe("Naruto");
+  });
+});
+
+describe("wrongKindMessage", () => {
+  it("explica por qué un tomo no entra a un paquete de productos y al revés", () => {
+    expect(wrongKindMessage(p({ name: "Tomo 1", product_type: "manga" }), "product")).toContain("es un tomo");
+    expect(wrongKindMessage(p({ name: "Funko", product_type: "product" }), "manga")).toContain("no es un tomo");
+  });
+  it("null si el tipo está bien o si el problema es otro", () => {
+    expect(wrongKindMessage(p({ product_type: "manga" }), "manga")).toBeNull();
+    expect(wrongKindMessage(p({ product_type: "product" }), "product")).toBeNull();
+    expect(wrongKindMessage(p({ product_type: "bundle" }), "manga")).toBeNull();
+    expect(wrongKindMessage(p({ product_type: "manga", active: false }), "product")).toBeNull();
+  });
+  it("kindCopy cambia el sustantivo", () => {
+    expect(kindCopy("manga").many).toBe("tomos");
+    expect(kindCopy().one).toBe("producto");
   });
 });

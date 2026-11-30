@@ -314,6 +314,17 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
 - En la pantalla, la composición no se edita: otra combinación = paquete nuevo. El cajero no ve
   Editar/Activar ni Borrar (el backend se los niega); Traslados muestra el motivo real del 422 y
   su buscador ya no ofrece paquetes.
+- **Paquetes de tomos (2026-11-30, pedido de la tienda):** `products.bundle_kind` = `'manga'` (paquete de
+  tomos, SKU `PAQT-0001` con numeración propia) o `'product'`/NULL (paquete de productos, `PAQ-0001`). **No se
+  revuelven:** uno de tomos lleva solo tomos y uno de productos no lleva tomos (regla en
+  `App\Support\BundleKind::componentError`, espejo `isPickable` en `landing/src/lib/bundlePicker.ts`; solo se
+  revisa al crear o cambiar la composición). Los paquetes anteriores quedan NULL = de productos, sin backfill a
+  propósito, aunque traigan tomos. El tipo se fija al crear (el PUT no lo cambia). `/paquetes` tiene pestañas
+  Productos / Tomos (`?tipo=tomos`). En Reportes, Excel, PDF y orden del reporte un paquete de tomos va en
+  **Manga Nacional** (`isTomoLine` en `landing/src/lib/productKind.ts`) y en Excel/PDF todo paquete lleva su SKU
+  junto al nombre; en Estadística `item_type=manga` lo incluye y `product` no (`ReportsController::topProducts`).
+  `product_type` sigue siendo `'bundle'`: la app móvil no necesita cambio. `sale_items` no congela el tipo: si se
+  borra un paquete de tomos, sus ventas viejas caen del lado productos (igual que un tomo borrado).
 
 ### Preventas
 - Catálogo de proveedor → folios con anticipo → liquidación al recoger.

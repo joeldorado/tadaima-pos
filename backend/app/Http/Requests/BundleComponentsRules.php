@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Models\Product;
+use App\Support\BundleKind;
 use Illuminate\Validation\Validator;
 
 /**
  * Reglas compartidas de la composición de un paquete (Paquetes, 2026-10-07):
- * 2+ productos distintos, cantidad 1..999, sin paquetes anidados ni inactivos.
+ * 2+ productos distintos, cantidad 1..999, sin paquetes anidados ni inactivos
+ * y del tipo del paquete (2026-11-30: tomos y productos no se revuelven).
  */
 trait BundleComponentsRules
 {
@@ -21,6 +23,17 @@ trait BundleComponentsRules
             'components.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'],
             'components.*.quantity' => ['required', 'integer', 'min:1', 'max:999'],
         ];
+    }
+
+    /** Tipo del paquete que se edita (NULL en BD = productos); null si no es paquete. */
+    protected function kindOfBundle(?int $bundleId): ?string
+    {
+        if ($bundleId === null) {
+            return null;
+        }
+        $row = Product::query()->whereKey($bundleId)->first(['id', 'product_type', 'bundle_kind']);
+
+        return $row && $row->product_type === Product::TYPE_BUNDLE ? BundleKind::normalize($row->bundle_kind) : null;
     }
 
     /** @return array<string, string> */
@@ -38,8 +51,11 @@ trait BundleComponentsRules
         ];
     }
 
-    /** Una sola query: marca paquetes anidados, inactivos y auto-referencia. */
-    protected function validateComponentProducts(Validator $v, ?int $selfId = null): void
+    /**
+     * Una sola query: marca paquetes anidados, inactivos, auto-referencia y
+     * piezas de otro tipo (`$kind` null = no revisar el tipo).
+     */
+    protected function validateComponentProducts(Validator $v, ?int $selfId = null, ?string $kind = null): void
     {
         $components = $this->input('components');
         if (! is_array($components) || $components === []) {
@@ -71,6 +87,10 @@ trait BundleComponentsRules
             }
             if (! $product->active) {
                 $v->errors()->add("components.{$i}.product_id", "«{$product->name}» está inactivo y no puede ir en un paquete.");
+                continue;
+            }
+            if ($kind !== null && ($kindError = BundleKind::componentError($kind, $product)) !== null) {
+                $v->errors()->add("components.{$i}.product_id", $kindError);
             }
         }
     }

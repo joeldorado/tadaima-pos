@@ -1,4 +1,4 @@
-import type { Bundle, BundleComponentInput, BundleInput, ProductLight } from "@tadaima/api";
+import type { Bundle, BundleComponentInput, BundleInput, BundleKind, ProductLight } from "@tadaima/api";
 import { isValidEan13 } from "@/lib/barcode";
 
 /**
@@ -14,6 +14,10 @@ export const MIN_COMPONENTS = 2;
 export const MAX_QTY = 999;
 /** Los SKU generados van como PAQ-0001, PAQ-0002… */
 export const SKU_PREFIX = "PAQ";
+/** Paquetes de tomos (2026-11-30): PAQT-0001, numeración propia (mismo prefijo que el backend). */
+export const SKU_PREFIX_MANGA = "PAQT";
+
+export const skuPrefixFor = (kind: BundleKind = "product"): string => (kind === "manga" ? SKU_PREFIX_MANGA : SKU_PREFIX);
 export const MAX_NAME = 150;
 export const MAX_DESCRIPTION = 500;
 /** `products.sku` es varchar(100) en el backend. */
@@ -233,13 +237,14 @@ export function validateArmado(draft: BundleDraft, maxForStore: number | null): 
 const optionalMoney = (value: string): number | null => (value.trim() ? toMoney(value) : null);
 
 /** Body para POST/PUT. SKU y código solo viajan si tienen valor (el server genera el SKU si falta). */
-export function draftToInput(draft: BundleDraft): BundleInput {
+export function draftToInput(draft: BundleDraft, kind: BundleKind = "product"): BundleInput {
   const sku = draft.sku.trim();
   const barcode = draft.barcode.trim();
   const description = draft.description.trim();
   return {
     name: draft.name.trim(),
     description: description || null,
+    bundle_kind: kind,
     ...(sku ? { sku } : {}),
     ...(barcode ? { barcode } : {}),
     prices: {

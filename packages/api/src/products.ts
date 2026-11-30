@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { CreateProductInput, UpdateProductInput, PaginatedResponse, Product, ProductType } from './types'
+import type { BundleKind, CreateProductInput, UpdateProductInput, PaginatedResponse, Product, ProductType } from './types'
 
 export interface GetProductsParams {
   page?: number
@@ -167,6 +167,8 @@ export interface ProductLight {
    */
   is_assigned?: boolean
   product_type?: ProductType
+  /** Solo en paquetes: de productos o de tomos (2026-11-30). */
+  bundle_kind?: BundleKind
   /** Número de tomo (solo mangas) — distingue tomos de la misma serie en Caja. */
   volume_number?: number | null
   /**

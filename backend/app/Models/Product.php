@@ -30,6 +30,7 @@ class Product extends Model
         'product_type',
         'featured',
         'catalog_visible',
+        'bundle_kind',
     ];
 
     // `catalog_position` (top manual del catálogo, v5) NO va en $fillable a
@@ -122,6 +123,12 @@ class Product extends Model
     public function isBundle(): bool
     {
         return $this->product_type === self::TYPE_BUNDLE;
+    }
+
+    /** Paquete de tomos (2026-11-30): `bundle_kind='manga'`; NULL = paquete de productos. */
+    public function isMangaBundle(): bool
+    {
+        return $this->isBundle() && $this->bundle_kind === \App\Support\BundleKind::MANGA;
     }
 
     public function scopeBundles(Builder $query): Builder
