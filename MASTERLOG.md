@@ -4,6 +4,24 @@
 
 ---
 
+### Sesión 2026-11-30 — Paquetes de tomos aparte (PAQT-0001) que salen en Manga Nacional (PR #128) — rev tadaima-00179-ney
+
+**Origen:** pedido de la tienda: armar paquetes de tomos por aparte para no revolverlos con los de productos, con su propio SKU y que en el reporte salgan con su nombre y SKU.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00177-paq`. **Migración aditiva** (`products.bundle_kind`, nullable): al regresar la columna se queda y no estorba (el código viejo no la lee). Los paquetes de tomos creados mientras tanto se verían como paquetes normales (siguen vendiéndose) y en reportes caerían del lado productos.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00177-paq=100 --project tadaimapos --region us-east1`
+
+- **Decisiones de Joel:** separados (paquete de tomos = solo tomos; paquete de productos = sin tomos), clave `PAQT-0001` con numeración propia, en reportes junto a Manga Nacional, pestañas Productos / Tomos en `/paquetes`.
+- **Datos:** `products.bundle_kind` = `manga` | `product` | NULL (= productos). Sin backfill: los paquetes que ya existían quedan como de productos aunque traigan tomos. `product_type` sigue `'bundle'`; la app móvil no cambia. El tipo se fija al crear.
+- **Backend:** regla en `App\Support\BundleKind` (FormRequest + `BundleService`), `BundleCodes::nextSku($kind)`, `GET /bundles?bundle_kind=`, `bundle_kind` en `BundleResource`, `ProductLightResource`, `ProductResource`, `SaleItemResource` y `cancelled_items`; `ReportsController::topProducts`: `item_type=manga` incluye paquetes de tomos.
+- **Front:** pestañas `BundleKindTabs` (`?tipo=tomos`), asistente y selector por tipo (`isPickable(p, kind)`, aviso si escanean el tipo equivocado, borrador aparte), etiqueta azul «Paquete de tomos» en Caja; reportes/Excel/PDF con `isTomoLine` (`landing/src/lib/productKind.ts`) y SKU junto al nombre de todo paquete en Excel/PDF. Guía in-app y tour al día.
+- **Validación:**
+  - phpunit 1091 ✓ (nuevo `BundleTomosTest`); Postgres 17 local en tests de paquetes y reportes ✓; vitest 1089 ✓; type-check sin errores nuevos; `vite build` ✓.
+  - Navegador local: crear `PAQT-0001` con 2 tomos, armar, cobrar en Caja, Reportes en Manga Nacional con su SKU, Estadística en «Mangas».
+  - Candidato: `/up`, `/`, `/caja`, `/paquetes`, `/tadaimaus/` 200, API 401 sin token, migración `add_bundle_kind_to_products` DONE, sin errores en logs. Dominio tras promover: mismas rutas 200.
+- **Pendientes:** prueba en tienda (crear, armar, vender, Reporte del Día y Excel). Si se borra un paquete de tomos, sus ventas viejas caen del lado productos (`sale_items` no congela el tipo).
+- **En prod 2026-11-30 (Tijuana).**
+
 ### Sesión 2026-11-28 (c) — El Mixto con tarjeta conserva el precio (PR #126) — rev tadaima-00177-paq
 
 **Origen:** Joel corrigió su decisión del PR #123: en un Mixto la tarjeta solo cambia cómo se cobra, no el precio.
