@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ScanBarcode, Search } from "lucide-react";
-import { getProductsLight, type BundleStoreAvailability, type ProductLight } from "@tadaima/api";
+import { getProductsLight, type BundleKind, type BundleStoreAvailability, type ProductLight } from "@tadaima/api";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useCategoriesQuery } from "@/hooks/queries/useCategories";
 import { useBundlePickerPoolQuery } from "@/hooks/queries/useBundles";
@@ -10,7 +10,7 @@ import {
   MAX_QTY, addComponent, componentsSentence, removeComponent, setQuantity, toggleComponent, type BundleDraftComponent,
 } from "@/lib/bundleDraft";
 import { buildableSummary } from "@/lib/bundleMath";
-import { filterPickerPool, isPickable, pickerDisplayName, type PickerCategoryFilter } from "@/lib/bundlePicker";
+import { filterPickerPool, isPickable, kindCopy, pickerDisplayName, wrongKindMessage, type PickerCategoryFilter } from "@/lib/bundlePicker";
 import { findScannedProduct } from "@/lib/promoProductPicker";
 import { looksLikeProductCode } from "@/lib/scanGuards";
 import { AMBER, CARD_BG, CARD_BORDER, GREEN, POPUP_BG, TEXT_HI, TEXT_LO, TEXT_MD, fmtMoney, inputStyle, tint } from "@/components/promos/promoTokens";
@@ -34,6 +34,8 @@ interface BundleComponentPickerProps {
   /** Estimación local (stock de la tabla) mientras no hay preview. */
   clientMax: number | null;
   scannerEnabled: boolean;
+  /** Paquete de productos o de tomos (2026-11-30): la tabla solo ofrece ese tipo. */
+  kind?: BundleKind;
 }
 
 interface Feedback { kind: "added" | "more" | "removed" | "ambiguous" | "not_found"; text: string }
@@ -47,8 +49,9 @@ const SEARCH_PER_PAGE = 20;
  * paquete. Cuántos paquetes armar se decide en el paso 3.
  */
 export function BundleComponentPicker({
-  components, onChange, storeId, storeName, availability, previewLoading, previewError, clientMax, scannerEnabled,
+  components, onChange, storeId, storeName, availability, previewLoading, previewError, clientMax, scannerEnabled, kind = "product",
 }: BundleComponentPickerProps) {
+  const copy = kindCopy(kind);
   const queryClient = useQueryClient();
   const hasStore = storeId != null;
   const [query, setQuery] = useState("");
@@ -63,12 +66,12 @@ export function BundleComponentPicker({
 
   const poolQuery = useBundlePickerPoolQuery(storeId, { inStockOnly: hasStore && inStockOnly });
   const categoriesQuery = useCategoriesQuery();
-  const pool = useMemo(() => (poolQuery.data ?? []).filter(isPickable), [poolQuery.data]);
+  const pool = useMemo(() => (poolQuery.data ?? []).filter(p => isPickable(p, kind)), [poolQuery.data, kind]);
   const categories = useMemo(
     () => (categoriesQuery.data ?? []).filter(c => c.active !== false).sort((a, b) => a.name.localeCompare(b.name, "es")),
     [categoriesQuery.data],
   );
-  const rows = useMemo(() => filterPickerPool(pool, { query, categoryId, hasStore }), [pool, query, categoryId, hasStore]);
+  const rows = useMemo(() => filterPickerPool(pool, { query, categoryId, hasStore, kind }), [pool, query, categoryId, hasStore, kind]);
   const chosenIds = useMemo(() => new Set(components.map(c => c.productId)), [components]);
 
   const toggle = (product: ProductLight) => {
@@ -97,10 +100,14 @@ export function BundleComponentPicker({
     setQuery("");
     const local = findScannedProduct(pool, term);
     if (local) { addScanned(local); return; }
-    const byName = !looksLikeProductCode(term) ? filterPickerPool(pool, { query: term, categoryId: null, hasStore }) : [];
+    // Escaneó algo del otro tipo (un tomo en paquete de productos o al revés): se explica.
+    const other = findScannedProduct(poolQuery.data ?? [], term);
+    const otherMsg = other ? wrongKindMessage(other, kind) : null;
+    if (otherMsg) { setFeedback({ kind: "not_found", text: otherMsg }); return; }
+    const byName = !looksLikeProductCode(term) ? filterPickerPool(pool, { query: term, categoryId: null, hasStore, kind }) : [];
     if (byName.length === 1 && byName[0]) { addScanned(byName[0]); return; }
     if (byName.length > 1) {
-      setFeedback({ kind: "ambiguous", text: `Hay ${byName.length.toLocaleString("es-MX")} productos con "${term}". Marca el que quieres en la tabla.` });
+      setFeedback({ kind: "ambiguous", text: `Hay ${byName.length.toLocaleString("es-MX")} ${copy.many} con "${term}". Marca el que quieres en la tabla.` });
       if (queryRef.current === "") setQuery(term);
       return;
     }
@@ -113,9 +120,12 @@ export function BundleComponentPicker({
         } as Parameters<typeof getProductsLight>[0]),
         staleTime: 60_000,
       });
-      const found = (page.data ?? []).filter(isPickable);
+      const found = (page.data ?? []).filter(p => isPickable(p, kind));
       const exact = findScannedProduct(found, term) ?? (!looksLikeProductCode(term) && found.length === 1 ? found[0] : undefined);
       if (exact) { addScanned(exact); return; }
+      const otherHit = findScannedProduct(page.data ?? [], term);
+      const otherHitMsg = otherHit ? wrongKindMessage(otherHit, kind) : null;
+      if (otherHitMsg) { setFeedback({ kind: "not_found", text: otherHitMsg }); return; }
       setFeedback({ kind: "not_found", text: `No encontramos "${term}". Revisa el código o escribe más del nombre.` });
       if (queryRef.current === "") { setQuery(term); inputRef.current?.select(); }
     } catch {
@@ -156,7 +166,7 @@ export function BundleComponentPicker({
   return (
     <div className="space-y-4">
       <section className="space-y-2">
-        <h3 className="text-[16px] font-black" style={{ color: TEXT_HI }}>1. Elige los productos</h3>
+        <h3 className="text-[16px] font-black" style={{ color: TEXT_HI }}>1. Elige los {copy.many}</h3>
         <div className="flex flex-wrap gap-2">
           <div className="relative min-w-[220px] flex-1">
             <Search size={18} aria-hidden style={{ position: "absolute", left: 14, top: 15, color: TEXT_LO }} />
@@ -167,7 +177,7 @@ export function BundleComponentPicker({
               onChange={event => { setFeedback(null); setQuery(event.target.value); }}
               onKeyDown={onKeyDown}
               placeholder="Buscar por nombre o código. Escanea para agregar."
-              aria-label="Buscar producto por nombre o código, o escanear su código"
+              aria-label={`Buscar ${copy.one} por nombre o código, o escanear su código`}
               enterKeyHint="done"
               data-scan-target="product"
               style={{ ...inputStyle, paddingLeft: 42 }}
@@ -199,10 +209,10 @@ export function BundleComponentPicker({
           )}
         </div>
         <p className="flex min-h-6 flex-wrap items-center gap-2 text-[14px] font-bold" style={{ color: feedback ? feedbackColor : TEXT_MD }} aria-live="polite" data-testid="bundle-scan-feedback">
-          {feedback ? feedback.text : (<><ScanBarcode size={16} aria-hidden /> Marca el check de cada producto que lleva el paquete, o escanea con el lector.</>)}
+          {feedback ? feedback.text : (<><ScanBarcode size={16} aria-hidden /> Marca el check de cada {copy.one} que lleva el paquete, o escanea con el lector.</>)}
           <span className="ml-auto text-[13px] font-semibold" style={{ color: TEXT_MD }}>
             {poolQuery.isFetching && pool.length > 0 ? "Actualizando… · " : ""}
-            {rows.length.toLocaleString("es-MX")} {rows.length === 1 ? "producto" : "productos"} · Elegidos: {components.length.toLocaleString("es-MX")}
+            {rows.length.toLocaleString("es-MX")} {rows.length === 1 ? copy.one : copy.many} · Elegidos: {components.length.toLocaleString("es-MX")}
           </span>
         </p>
         <BundleProductTable
@@ -219,8 +229,9 @@ export function BundleComponentPicker({
 
       <section className="space-y-2">
         <h3 className="text-[16px] font-black" style={{ color: TEXT_HI }}>2. Cada paquete lleva ({components.length.toLocaleString("es-MX")})</h3>
-        <p className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Indica cuántas piezas de cada producto lleva UN paquete.</p>
+        <p className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Indica cuántas piezas de cada {copy.one} lleva UN paquete.</p>
         <BundleChosenList
+          nounMany={copy.many}
           components={components}
           availability={storeRow}
           storeName={storeName}
@@ -237,11 +248,11 @@ export function BundleComponentPicker({
       >
         <div className="min-w-0">
           <p className="text-[15px] font-extrabold" style={{ color: components.length > 0 ? TEXT_HI : TEXT_MD }}>
-            {components.length === 0 ? "Ningún producto elegido" : `Cada paquete: ${componentsSentence(components)}`}
+            {components.length === 0 ? `Ningún ${copy.one} elegido` : `Cada paquete: ${componentsSentence(components)}`}
           </p>
           {components.length > 0 && (
             <p className="text-[13px] font-semibold" style={{ color: TEXT_MD }}>
-              {pluralize(components.length, "producto", "productos")} · {pluralize(pieces, "pieza", "piezas")} · Suma: {fmtMoney(sum)} · Cuántos armar lo eliges en el paso 3.
+              {pluralize(components.length, copy.one, copy.many)} · {pluralize(pieces, "pieza", "piezas")} · Suma: {fmtMoney(sum)} · Cuántos armar lo eliges en el paso 3.
             </p>
           )}
         </div>

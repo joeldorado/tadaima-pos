@@ -1,5 +1,5 @@
 import { Boxes, LayoutGrid, Loader2, Search, TableProperties } from "lucide-react";
-import type { Bundle } from "@tadaima/api";
+import type { Bundle, BundleKind } from "@tadaima/api";
 import type { BundleViewer } from "@/hooks/queries/useBundles";
 import { PromoButton } from "@/components/promos/PromoButton";
 import { CARD_BG, CARD_BORDER, GREEN, PANEL_BG, TEXT_HI, TEXT_LO, TEXT_MD, inputStyle, tint } from "@/components/promos/promoTokens";
@@ -20,6 +20,8 @@ export interface BundleListActions {
 
 interface BundleListProps extends BundleListActions {
   bundles: readonly Bundle[];
+  /** Pestaña activa (2026-11-30): cambia el texto del estado vacío. */
+  kind?: BundleKind;
   /** Total sin filtrar (para distinguir "no hay" de "no coincide"). */
   total: number;
   loading: boolean;
@@ -36,8 +38,9 @@ interface BundleListProps extends BundleListActions {
 
 /** Buscador + tarjetas + estados vacíos de la pantalla de Paquetes. */
 export function BundleList({
-  bundles, total, loading, viewer, storeId, query, onQueryChange, onQueryEnter, togglingId, onNew, view, onViewChange, ...actions
+  bundles, total, loading, viewer, storeId, query, onQueryChange, onQueryEnter, togglingId, onNew, view, onViewChange, kind = "product", ...actions
 }: BundleListProps) {
+  const isTomos = kind === "manga";
   const viewButton = (key: BundlesView, label: string, Icon: typeof LayoutGrid) => {
     const active = view === key;
     return (
@@ -86,13 +89,14 @@ export function BundleList({
       ) : total === 0 ? (
         <div className="rounded-3xl px-6 py-12 text-center" style={{ background: PANEL_BG, border: CARD_BORDER }} data-testid="bundles-empty" data-tour="bundles-list">
           <Boxes size={40} aria-hidden style={{ color: TEXT_MD, margin: "0 auto 12px" }} />
-          <p className="text-[20px] font-black" style={{ color: TEXT_HI }}>Todavía no hay paquetes</p>
+          <p className="text-[20px] font-black" style={{ color: TEXT_HI }}>{isTomos ? "Todavía no hay paquetes de tomos" : "Todavía no hay paquetes"}</p>
           <p className="mx-auto mt-2 max-w-xl text-[15px] font-semibold" style={{ color: TEXT_MD }}>
-            Junta 2 o más productos en un paquete con su propio precio y código de barras. Se vende en Caja como
-            cualquier producto y lo armas con las piezas que ya tienes en la tienda.
+            {isTomos
+              ? "Junta 2 o más tomos en un paquete con su propio precio y código (PAQT-). Se vende en Caja, sale en Manga Nacional de los reportes y lo armas con los tomos que ya tienes en la tienda."
+              : "Junta 2 o más productos en un paquete con su propio precio y código de barras. Se vende en Caja como cualquier producto y lo armas con las piezas que ya tienes en la tienda."}
           </p>
           <PromoButton variant="primary" className="mt-5 px-5 text-[16px]" onClick={onNew} data-testid="bundles-empty-new">
-            Crear el primer paquete
+            {isTomos ? "Crear el primer paquete de tomos" : "Crear el primer paquete"}
           </PromoButton>
         </div>
       ) : bundles.length === 0 ? (

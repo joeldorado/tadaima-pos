@@ -81,6 +81,7 @@ export function toCartProduct(
     allow_cash: p.allow_cash ?? true,
     allow_card: p.allow_card ?? true,
     product_type: p.product_type ?? "product",
+    bundle_kind: p.bundle_kind ?? null,
     volume_number: p.volume_number ?? null,
     is_assigned: p.is_assigned ?? true,
     active_promotions: p.active_promotions ?? [],

@@ -87,6 +87,11 @@ class ProductLightResource extends JsonResource
             // necesita. Default 'product' por compatibilidad con rows que aún
             // no tienen la columna en envs viejos.
             'product_type' => $this->product_type ?? 'product',
+            // 2026-11-30: solo en paquetes — 'manga' = paquete de tomos, 'product' = de productos.
+            'bundle_kind' => $this->when(
+                $this->product_type === \App\Models\Product::TYPE_BUNDLE,
+                fn () => \App\Support\BundleKind::normalize($this->bundle_kind),
+            ),
 
             // Indica si el producto tiene costo capturado (> 0). No expone el
             // monto: lo ven todos los roles, solo para mostrar warnings en el

@@ -14,20 +14,32 @@ final class BundleCodes
 {
     public const SKU_PREFIX = 'PAQ-';
 
+    /** Paquetes de tomos (2026-11-30): numeración propia. `LIKE 'PAQ-%'` no atrapa `PAQT-`. */
+    public const SKU_PREFIX_MANGA = 'PAQT-';
+
     public const BARCODE_PREFIX = '200'; // rango GS1 de uso interno
 
-    /** Siguiente clave corta: PAQ-0001, PAQ-0002… (crece a 5 dígitos después de 9999). */
-    public static function nextSku(): string
+    /**
+     * Siguiente clave corta: PAQ-0001, PAQ-0002… para paquetes de productos y
+     * PAQT-0001… para paquetes de tomos (crece a 5 dígitos después de 9999).
+     */
+    public static function nextSku(string $kind = BundleKind::PRODUCT): string
     {
+        $prefix = self::skuPrefix($kind);
         $max = 0;
-        $skus = Product::query()->where('sku', 'like', self::SKU_PREFIX.'%')->pluck('sku');
+        $skus = Product::query()->where('sku', 'like', $prefix.'%')->pluck('sku');
         foreach ($skus as $sku) {
-            if (preg_match('/^'.preg_quote(self::SKU_PREFIX, '/').'(\d+)$/i', (string) $sku, $m)) {
+            if (preg_match('/^'.preg_quote($prefix, '/').'(\d+)$/i', (string) $sku, $m)) {
                 $max = max($max, (int) $m[1]);
             }
         }
 
-        return sprintf('%s%04d', self::SKU_PREFIX, $max + 1);
+        return sprintf('%s%04d', $prefix, $max + 1);
+    }
+
+    public static function skuPrefix(string $kind): string
+    {
+        return BundleKind::normalize($kind) === BundleKind::MANGA ? self::SKU_PREFIX_MANGA : self::SKU_PREFIX;
     }
 
     /** EAN-13 interno: prefijo 200 + 9 dígitos aleatorios + dígito verificador. */

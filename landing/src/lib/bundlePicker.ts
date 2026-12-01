@@ -1,4 +1,4 @@
-import type { ProductLight } from "@tadaima/api";
+import type { BundleKind, ProductLight } from "@tadaima/api";
 import { filterProductsByText } from "@/lib/promoProductPicker";
 
 /**
@@ -14,6 +14,8 @@ export interface PickerFilter {
   categoryId: PickerCategoryFilter;
   /** Con tienda elegida el stock que se ve es el de esa tienda (Exh + Bod). */
   hasStore: boolean;
+  /** Tipo del paquete que se arma (2026-11-30): solo tomos o solo productos. Omitido = productos. */
+  kind?: BundleKind;
 }
 
 export interface VisibleStock {
@@ -38,9 +40,15 @@ function inCategory(p: Pick<ProductLight, "category_id" | "category_ids">, categ
   return ids.includes(categoryId);
 }
 
-/** Lo que se puede meter a un paquete: productos y tomos activos (nunca otro paquete). */
-export function isPickable(p: Pick<ProductLight, "product_type" | "active">): boolean {
-  return p.active && p.product_type !== "bundle";
+/**
+ * Lo que se puede meter a un paquete: activo, nunca otro paquete, y del tipo
+ * del paquete (2026-11-30: tomos y productos no se revuelven). Mismo criterio
+ * que `App\Support\BundleKind::componentError` en el backend.
+ */
+export function isPickable(p: Pick<ProductLight, "product_type" | "active">, kind: BundleKind = "product"): boolean {
+  if (!p.active || p.product_type === "bundle") return false;
+  const isTomo = p.product_type === "manga";
+  return kind === "manga" ? isTomo : !isTomo;
 }
 
 /**
@@ -48,7 +56,8 @@ export function isPickable(p: Pick<ProductLight, "product_type" | "active">): bo
  * categoría; A-Z con los que no tienen stock al final.
  */
 export function filterPickerPool(pool: readonly ProductLight[], filter: PickerFilter): ProductLight[] {
-  const byText = filterProductsByText(pool.filter(isPickable), filter.query);
+  const kind = filter.kind ?? "product";
+  const byText = filterProductsByText(pool.filter(p => isPickable(p, kind)), filter.query);
   return byText
     .filter(p => inCategory(p, filter.categoryId))
     .sort((a, b) => {
@@ -62,4 +71,28 @@ export function filterPickerPool(pool: readonly ProductLight[], filter: PickerFi
 /** "Figura Goku Vol. 3" como se ve en Caja (los tomos llevan su número). */
 export function pickerDisplayName(p: Pick<ProductLight, "name" | "volume_number">): string {
   return p.volume_number != null ? `${p.name} Vol. ${p.volume_number}` : p.name;
+}
+
+/** Textos del asistente que cambian con el tipo de paquete (2026-11-30). */
+export interface KindCopy {
+  /** "producto" / "tomo" */
+  one: string;
+  /** "productos" / "tomos" */
+  many: string;
+}
+
+export function kindCopy(kind: BundleKind = "product"): KindCopy {
+  return kind === "manga" ? { one: "tomo", many: "tomos" } : { one: "producto", many: "productos" };
+}
+
+/**
+ * Por qué no entra un artículo escaneado/buscado al paquete por su tipo, o null
+ * si el problema no es el tipo. Mismo texto que el backend (`BundleKind`).
+ */
+export function wrongKindMessage(p: Pick<ProductLight, "name" | "product_type" | "active">, kind: BundleKind = "product"): string | null {
+  if (!p.active || p.product_type === "bundle") return null;
+  const isTomo = p.product_type === "manga";
+  if (kind === "manga" && !isTomo) return `«${p.name}» no es un tomo: un paquete de tomos lleva solo tomos.`;
+  if (kind !== "manga" && isTomo) return `«${p.name}» es un tomo: va en un paquete de tomos (pestaña Tomos).`;
+  return null;
 }

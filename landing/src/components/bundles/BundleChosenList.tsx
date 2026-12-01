@@ -12,14 +12,16 @@ interface BundleChosenListProps {
   storeName: string | null;
   onQuantity: (productId: number, qty: number) => void;
   onRemove: (productId: number) => void;
+  /** "productos" / "tomos" según el tipo de paquete (2026-11-30). */
+  nounMany?: string;
 }
 
 /** "Cada paquete lleva": PIEZAS por paquete de cada producto y aviso si no alcanza en la tienda. */
-export function BundleChosenList({ components, availability, storeName, onQuantity, onRemove }: BundleChosenListProps) {
+export function BundleChosenList({ components, availability, storeName, onQuantity, onRemove, nounMany = "productos" }: BundleChosenListProps) {
   if (components.length === 0) {
     return (
       <p className="rounded-2xl px-4 py-5 text-center text-[15px] font-semibold" style={{ border: CARD_BORDER, color: TEXT_MD }}>
-        Marca productos en la tabla de arriba o escanéalos con el lector.
+        Marca {nounMany} en la tabla de arriba o escanéalos con el lector.
       </p>
     );
   }

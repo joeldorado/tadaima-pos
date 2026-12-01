@@ -46,6 +46,8 @@ export interface Product {
   allow_card?: boolean;
   active?: boolean;
   product_type?: string;
+  /** Solo paquetes (2026-11-30): 'manga' = paquete de tomos (insignia «Paquete de tomos»). */
+  bundle_kind?: "product" | "manga" | null;
   volume_number?: number | null;
   // false = sin inventario en la tienda activa ("No asignado" → el cajero le
   // agrega stock; no se puede cobrar hasta que tenga stock). Default true.

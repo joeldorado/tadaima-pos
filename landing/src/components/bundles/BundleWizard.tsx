@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Tag } from "lucide-react";
 import { toast } from "sonner";
-import { assembleBundle, createBundle, uploadProductImage, type Bundle, type Store } from "@tadaima/api";
+import { assembleBundle, createBundle, uploadProductImage, type Bundle, type BundleKind, type Store } from "@tadaima/api";
 import { useAuth } from "@tadaima/auth";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { draftKeyFor, useFormDraft } from "@/hooks/useFormDraft";
 import { useBundleCache, useBundlePreviewQuery, type BundleViewer } from "@/hooks/queries/useBundles";
 import { generateEan13 } from "@/lib/barcode";
 import {
-  assembleErrorText, draftLines, draftToInput, emptyDraft, isEmptyBundleDraft, nextSku, suggestBundleName,
+  assembleErrorText, draftLines, draftToInput, emptyDraft, isEmptyBundleDraft, nextSku, skuPrefixFor, suggestBundleName,
   validateArmado, validateComponentes, validateDatos, type BundleDraft,
 } from "@/lib/bundleDraft";
 import { maxBuildable, priceSum } from "@/lib/bundleMath";
@@ -32,15 +32,18 @@ interface BundleWizardProps {
   existingSkus: readonly string[];
   onClose: () => void;
   onPrintLabel: (bundle: Bundle) => void;
+  /** Paquete de productos (default) o de tomos (2026-11-30). No se revuelven. */
+  kind?: BundleKind;
 }
 
-const STEPS = [
-  { step: 1 as Step, title: "¿Qué productos lleva?" },
+const stepsFor = (kind: BundleKind) => [
+  { step: 1 as Step, title: kind === "manga" ? "¿Qué tomos lleva?" : "¿Qué productos lleva?" },
   { step: 2 as Step, title: "¿Cómo se llama y cuánto cuesta?" },
   { step: 3 as Step, title: "¿Cuántos armar?" },
 ] as const;
 
-const DRAFT_BASE = "tadaima-bundle-draft";
+/** Borrador aparte por tipo: un paquete de tomos a medias no se mezcla con uno de productos. */
+const draftBaseFor = (kind: BundleKind): string => (kind === "manga" ? "tadaima-bundle-draft-tomos" : "tadaima-bundle-draft");
 const PREVIEW_DEBOUNCE_MS = 400;
 
 /**
@@ -48,11 +51,13 @@ const PREVIEW_DEBOUNCE_MS = 400;
  * armar N" en vivo), luego nombre/precio/foto/códigos, y al final revisar y,
  * si se quiere, armar de una vez. El borrador sobrevive a cerrar la ventana.
  */
-export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onClose, onPrintLabel }: BundleWizardProps) {
+export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onClose, onPrintLabel, kind = "product" }: BundleWizardProps) {
   const { user } = useAuth();
+  const steps = stepsFor(kind);
+  const entity = kind === "manga" ? "paquete de tomos" : "paquete";
   const { invalidate } = useBundleCache();
   const { draft: savedDraft, saveDraft, clearDraft } = useFormDraft<BundleDraft>({
-    key: draftKeyFor(DRAFT_BASE, user?.id),
+    key: draftKeyFor(draftBaseFor(kind), user?.id),
     emptyValue: emptyDraft(),
     isEmpty: isEmptyBundleDraft,
   });
@@ -99,7 +104,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
   const lines = useMemo(() => draftLines({ components: draft.components }), [draft.components]);
   const mathLines = useMemo(() => draft.components.map(c => ({ productId: c.productId, quantity: c.quantity })), [draft.components]);
   const debouncedLines = useDebouncedValue(lines, PREVIEW_DEBOUNCE_MS);
-  const preview = useBundlePreviewQuery(debouncedLines, storeId, { enabled: phase === "form" });
+  const preview = useBundlePreviewQuery(debouncedLines, storeId, { enabled: phase === "form", kind });
   const availability = preview.data?.availability ?? [];
   const clientMax = useMemo(() => {
     if (storeId == null || draft.components.length === 0) return null;
@@ -122,7 +127,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
     setDraft(current => ({
       ...current,
       name: current.nameTouched ? current.name : suggestBundleName(current.components),
-      sku: current.skuTouched || current.sku ? current.sku : nextSku(existingSkus),
+      sku: current.skuTouched || current.sku ? current.sku : nextSku(existingSkus, skuPrefixFor(kind)),
       barcode: current.barcode || generateEan13(),
     }));
     setStep(2);
@@ -152,7 +157,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
 
     let bundle: Bundle;
     try {
-      bundle = await createBundle(draftToInput(draft));
+      bundle = await createBundle(draftToInput(draft, kind));
     } catch (err: unknown) {
       const errors = typeof err === "object" && err !== null ? (err as { errors?: Record<string, unknown> }).errors : undefined;
       if (errors?.sku) { setError("Ese SKU ya existe. Cambia la clave en el paso 2."); setStep(2); }
@@ -213,7 +218,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
     </>
   ) : confirmExit ? (
     <>
-      <p className="mr-auto text-[15px] font-bold" style={{ color: TEXT_HI }}>¿Salir sin crear el paquete? Lo capturado se guarda como borrador.</p>
+      <p className="mr-auto text-[15px] font-bold" style={{ color: TEXT_HI }}>¿Salir sin crear el {entity}? Lo capturado se guarda como borrador.</p>
       <PromoButton onClick={() => setConfirmExit(false)}>Seguir aquí</PromoButton>
       <PromoButton variant="danger" onClick={onClose}>Salir</PromoButton>
     </>
@@ -235,14 +240,14 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
   );
 
   return (
-    <PromoDialog title="Nuevo paquete" size="lg" busy={phase === "saving"} onClose={requestClose} testId="bundle-wizard" footer={footer}>
+    <PromoDialog title={kind === "manga" ? "Nuevo paquete de tomos" : "Nuevo paquete"} size="lg" busy={phase === "saving"} onClose={requestClose} testId="bundle-wizard" footer={footer}>
       {phase === "saving" && (
         <p className="py-12 text-center text-[17px] font-bold" role="status" style={{ color: TEXT_HI }}>{savingStatus}</p>
       )}
 
       {phase === "result" && created && (
         <div className="space-y-4" data-testid="wizard-result">
-          <p className="text-[19px] font-black" style={{ color: GREEN }}>Paquete creado: {created.name}</p>
+          <p className="text-[19px] font-black" style={{ color: GREEN }}>{kind === "manga" ? "Paquete de tomos creado" : "Paquete creado"}: {created.name}</p>
           <p className="text-[15px] font-semibold tabular-nums" style={{ color: TEXT_MD }}>SKU <b style={{ color: TEXT_HI }}>{created.sku}</b> · Código <b style={{ color: TEXT_HI }}>{created.barcode ?? "—"}</b></p>
           {assembled ? (
             <p className="rounded-2xl p-4 text-[15px] font-bold" style={{ ...tint(GREEN), color: TEXT_HI }}>
@@ -261,7 +266,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
 
       {phase === "form" && (
         <>
-          <BundleStepHeader steps={STEPS} current={step} onGoTo={target => { setError(null); setStep(target); }} />
+          <BundleStepHeader steps={steps} current={step} onGoTo={target => { setError(null); setStep(target); }} />
           {step === 1 && (
             <BundleComponentPicker
               key={pickerKey}
@@ -274,6 +279,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
               previewError={preview.isError}
               clientMax={clientMax}
               scannerEnabled={!confirmExit}
+              kind={kind}
             />
           )}
           {step === 2 && (
@@ -281,6 +287,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
           )}
           {step === 3 && (
             <BundleReviewStep
+              kind={kind}
               draft={draft}
               photoUrl={photoUrl}
               availability={availability}

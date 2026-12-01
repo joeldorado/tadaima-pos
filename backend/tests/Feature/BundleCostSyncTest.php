@@ -41,6 +41,15 @@ class BundleCostSyncTest extends TestCase
         ]);
     }
 
+    /** Paquete de tomos (2026-11-30): tomos y productos ya no se revuelven en un paquete. */
+    private function tomoBundleOf(Product $a, int $qtyA, Product $b, int $qtyB): Product
+    {
+        return $this->createBundle([
+            ['product_id' => $a->id, 'quantity' => $qtyA],
+            ['product_id' => $b->id, 'quantity' => $qtyB],
+        ], 300, ['bundle_kind' => 'manga']);
+    }
+
     private function costOf(Product $bundle): ?float
     {
         $cost = $bundle->fresh()->cost;
@@ -90,7 +99,8 @@ class BundleCostSyncTest extends TestCase
     public function test_cambiar_el_precio_de_un_tomo_recalcula_el_paquete(): void
     {
         $tomo = $this->makeProduct('Tomo 1 Frieren', 70, 100, Product::TYPE_MANGA); // margen 30%
-        $bundle = $this->bundleOf($tomo, 1, $this->vegeta, 1);
+        $otroTomo = $this->makeProduct('Tomo 9 Frieren', 60, 100, Product::TYPE_MANGA);
+        $bundle = $this->tomoBundleOf($tomo, 1, $otroTomo, 1);
         $this->assertEqualsWithDelta(130.0, $this->costOf($bundle), 0.001);
 
         $this->actingAs($this->admin)->putJson("/api/v1/mangas/{$tomo->id}", ['price_1' => 200])->assertOk();
@@ -102,7 +112,9 @@ class BundleCostSyncTest extends TestCase
     public function test_homologar_costo_tomos_y_revertir_recalculan_el_paquete(): void
     {
         $tomo = $this->makeProduct('Tomo 2 Frieren', null, 200, Product::TYPE_MANGA);
-        $bundle = $this->bundleOf($tomo, 2, $this->vegeta, 1);
+        // Ya trae el 30% de margen: homologar no le cambia el costo.
+        $otroTomo = $this->makeProduct('Tomo 3 Frieren', 70, 100, Product::TYPE_MANGA);
+        $bundle = $this->tomoBundleOf($tomo, 2, $otroTomo, 1);
         $this->assertNull($this->costOf($bundle));
 
         $this->artisan('tadaima:homologar-costo-tomos', [
@@ -112,7 +124,7 @@ class BundleCostSyncTest extends TestCase
             '--force' => true,
         ])->assertExitCode(0);
 
-        $this->assertEqualsWithDelta(340.0, $this->costOf($bundle), 0.001); // 2×140 + 60
+        $this->assertEqualsWithDelta(350.0, $this->costOf($bundle), 0.001); // 2×140 + 70
         $logId = (int) DB::table('system_logs')->where('action', 'products.tomos_costo_homologado')->value('id');
 
         $this->artisan('tadaima:homologar-costo-tomos', [

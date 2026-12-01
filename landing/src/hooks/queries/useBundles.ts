@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getBundle, getBundles, getProductsLight, previewBundle,
-  type Bundle, type BundleComponentInput, type BundleDetail, type BundlesPage, type ProductLight,
+  type Bundle, type BundleComponentInput, type BundleDetail, type BundleKind, type BundlesPage, type ProductLight,
 } from '@tadaima/api'
 import { useAuth } from '@tadaima/auth'
 import { queryKeys } from '@/lib/queryKeys'
@@ -45,13 +45,15 @@ export function useBundleViewer(): BundleViewer {
  * sin tienda elegida). Sin refetch al volver a la ventana: las pantallas de
  * datos recargan con el botón "Actualizar" (regla 2026-10-02).
  */
-export function useBundlesQuery(params: { storeId: number | null }, options?: { enabled?: boolean }) {
-  const { storeId } = params
+export function useBundlesQuery(params: { storeId: number | null; kind?: BundleKind }, options?: { enabled?: boolean }) {
+  const { storeId, kind } = params
   return useQuery({
-    queryKey: queryKeys.bundles.list({ store_id: storeId ?? null }),
-    queryFn: () => getBundles(storeId != null
-      ? { store_id: storeId, per_page: BUNDLES_PER_PAGE }
-      : { per_page: BUNDLES_PER_PAGE }),
+    queryKey: queryKeys.bundles.list({ store_id: storeId ?? null, bundle_kind: kind ?? null }),
+    queryFn: () => getBundles({
+      per_page: BUNDLES_PER_PAGE,
+      ...(storeId != null ? { store_id: storeId } : {}),
+      ...(kind ? { bundle_kind: kind } : {}),
+    }),
     enabled: options?.enabled ?? true,
     staleTime: LIST_STALE_MS,
     placeholderData: keepPreviousData,
@@ -77,13 +79,14 @@ export function useBundleQuery(id: number | null, storeId?: number | null) {
 export function useBundlePreviewQuery(
   lines: readonly BundleComponentInput[],
   storeId: number | null,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; kind?: BundleKind },
 ) {
-  const signature = `${componentsSignature(lines)}|${storeId ?? 'all'}`
+  const kind = options?.kind ?? 'product'
+  const signature = `${componentsSignature(lines)}|${storeId ?? 'all'}|${kind}`
   const hasValidLines = lines.length > 0 && lines.every(line => line.quantity > 0)
   return useQuery({
     queryKey: queryKeys.bundles.preview(signature),
-    queryFn: () => previewBundle([...lines], storeId),
+    queryFn: () => previewBundle([...lines], storeId, kind),
     enabled: hasValidLines && (options?.enabled ?? true),
     staleTime: PREVIEW_STALE_MS,
     gcTime: PREVIEW_GC_MS,

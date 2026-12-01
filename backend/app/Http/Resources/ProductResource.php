@@ -118,6 +118,11 @@ class ProductResource extends JsonResource
             // Discriminador para que el frontend sepa si es producto o manga.
             // Default 'product' por compatibilidad (rows pre-migración).
             'product_type' => $this->product_type ?? 'product',
+            // 2026-11-30: solo en paquetes — 'manga' = paquete de tomos, 'product' = de productos.
+            'bundle_kind' => $this->when(
+                $this->product_type === \App\Models\Product::TYPE_BUNDLE,
+                fn () => \App\Support\BundleKind::normalize($this->bundle_kind),
+            ),
 
             // Solo presente cuando product_type='manga' Y mangaDetails fue
             // eager-loaded (ProductController lo carga si ?type=manga).

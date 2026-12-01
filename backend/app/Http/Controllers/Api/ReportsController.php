@@ -711,12 +711,22 @@ class ReportsController extends Controller
                 ->where(fn ($q) => $q
                     ->whereNotNull('sale_items.product_id')
                     ->orWhereNotNull('sale_items.product_name'))
-                // 'product' = todo menos tomos: paquetes y productos ya borrados
-                // (sin fila en products, tipo NULL) también son «Productos».
+                // 'product' = todo menos tomos: paquetes de productos y productos ya
+                // borrados (sin fila en products, tipo NULL) también son «Productos».
+                // 'manga' = tomos y paquetes de tomos (bundle_kind='manga', 2026-11-30).
                 ->when($itemType === 'product', fn ($q) => $q->where(fn ($w) => $w
                     ->whereNull('products.product_type')
-                    ->orWhere('products.product_type', '!=', 'manga')))
-                ->when($itemType === 'manga',   fn ($q) => $q->where('products.product_type', 'manga'))
+                    ->orWhere(fn ($x) => $x
+                        ->where('products.product_type', '!=', 'manga')
+                        ->where(fn ($y) => $y
+                            ->where('products.product_type', '!=', 'bundle')
+                            ->orWhereNull('products.bundle_kind')
+                            ->orWhere('products.bundle_kind', '!=', 'manga')))))
+                ->when($itemType === 'manga', fn ($q) => $q->where(fn ($w) => $w
+                    ->where('products.product_type', 'manga')
+                    ->orWhere(fn ($x) => $x
+                        ->where('products.product_type', 'bundle')
+                        ->where('products.bundle_kind', 'manga'))))
                 ->when($storeId, fn ($q) => $q->where('sales.store_id', $storeId))
                 ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w
                     ->whereLike(DB::raw('COALESCE(products.name, sale_items.product_name)'), "%{$search}%", caseSensitive: false)

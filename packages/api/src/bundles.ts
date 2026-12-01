@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import type { BundleKind } from './types'
 
 /**
  * Paquetes (2026-10-07): combos de 2+ productos con precio y código propios.
@@ -84,6 +85,8 @@ export interface BundleImage {
 export interface Bundle {
   id: number
   product_type: 'bundle'
+  /** 'product' = paquete de productos (PAQ-), 'manga' = paquete de tomos (PAQT-). */
+  bundle_kind: BundleKind
   name: string
   sku: string
   barcode: string | null
@@ -158,7 +161,9 @@ export interface BundlePricesInput {
 export interface BundleInput {
   name: string
   description: string | null
-  /** Omitido = el server genera uno (PAQ-0001…). */
+  /** Omitido = 'product'. Fijo al crear: no se cambia después (2026-11-30). */
+  bundle_kind?: BundleKind
+  /** Omitido = el server genera uno (PAQ-0001… o PAQT-0001… para tomos). */
   sku?: string
   /** Omitido = sin código de barras (se puede generar uno EAN-13 interno). */
   barcode?: string
@@ -210,6 +215,8 @@ export interface GetBundlesParams {
   store_id?: number
   search?: string
   active?: boolean
+  /** Pestaña Productos / Tomos (2026-11-30). Omitido = todos. */
+  bundle_kind?: BundleKind
   page?: number
   per_page?: number
 }
@@ -278,10 +285,12 @@ export async function deleteBundle(id: number): Promise<void> {
 export async function previewBundle(
   components: BundleComponentInput[],
   storeId?: number | null,
+  bundleKind?: BundleKind,
 ): Promise<BundlePreview> {
   const response = await apiClient.post<BundlePreview>('/bundles/preview', {
     components,
     ...(storeId != null ? { store_id: storeId } : {}),
+    ...(bundleKind ? { bundle_kind: bundleKind } : {}),
   })
   return response.data
 }

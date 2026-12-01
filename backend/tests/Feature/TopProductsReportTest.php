@@ -141,8 +141,11 @@ class TopProductsReportTest extends TestCase
         $tomo->update(['product_type' => 'manga']);
         $paquete = $this->makeProduct(300, 120);
         $paquete->update(['product_type' => 'bundle']);
+        // Paquete de tomos (2026-11-30): va con los tomos, no con «Productos».
+        $paqueteTomos = $this->makeProduct(250, 140);
+        $paqueteTomos->update(['product_type' => 'bundle', 'bundle_kind' => 'manga']);
         $borrado = $this->makeProduct(80, 30);
-        foreach ([$regular, $tomo, $paquete, $borrado] as $p) {
+        foreach ([$regular, $tomo, $paquete, $paqueteTomos, $borrado] as $p) {
             $this->sell($p, 1, (float) $p->price->price_1);
         }
         $nombreBorrado = $borrado->name;
@@ -156,8 +159,8 @@ class TopProductsReportTest extends TestCase
         $sorted = fn (array $a) => collect($a)->sort()->values()->all();
 
         $this->assertSame($sorted([$regular->name, $paquete->name, $nombreBorrado]), $names('product'));
-        $this->assertSame([$tomo->name], $names('manga'));
-        $this->assertSame($sorted([$regular->name, $tomo->name, $paquete->name, $nombreBorrado]), $names('all'));
+        $this->assertSame($sorted([$tomo->name, $paqueteTomos->name]), $names('manga'));
+        $this->assertSame($sorted([$regular->name, $tomo->name, $paquete->name, $paqueteTomos->name, $nombreBorrado]), $names('all'));
     }
 
     private function rowsFor(User $user, string $extra = ''): \Illuminate\Support\Collection

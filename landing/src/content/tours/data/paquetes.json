@@ -18,10 +18,18 @@
       "body": "En el menú Paquetes se crean, se arman, se desarman y se imprimen sus etiquetas. Vamos para allá."
     },
     {
+      "id": "tipos",
+      "route": "/paquetes",
+      "target": "bundles-kind-tabs",
+      "waitFor": true,
+      "placement": "bottom",
+      "title": "Productos o tomos, cada uno aparte",
+      "body": "La pestaña Productos arma paquetes de productos (clave PAQ-0001). La pestaña Tomos arma paquetes solo de tomos (clave PAQT-0001), que en los reportes salen en Manga Nacional. No se revuelven."
+    },
+    {
       "id": "nuevo",
       "route": "/paquetes",
       "target": "bundles-new",
-      "waitFor": true,
       "placement": "bottom",
       "title": "Crea un paquete en 3 pasos",
       "body": "1) Elige los productos y cuántas piezas lleva cada paquete (puedes escanear). 2) Nombre, precio y código: ves cuánto costarían sueltos y el % de ahorro. 3) Solo créalo o arma algunos de una vez. Crear no mueve inventario."

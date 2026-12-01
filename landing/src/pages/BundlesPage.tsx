@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Boxes, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { deleteBundle, updateBundle, type Bundle } from "@tadaima/api";
+import { deleteBundle, updateBundle, type Bundle, type BundleKind } from "@tadaima/api";
 import { useActiveStore } from "@/contexts/StoreContext";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useBundleCache, useBundleViewer, useBundlesQuery } from "@/hooks/queries/useBundles";
@@ -17,6 +18,7 @@ import { AMBER, TEXT_HI, TEXT_MD, tint } from "@/components/promos/promoTokens";
 import { AssembleDialog } from "@/components/bundles/AssembleDialog";
 import { BundleDetailDialog } from "@/components/bundles/BundleDetailDialog";
 import { BundleEditDialog } from "@/components/bundles/BundleEditDialog";
+import { BundleKindTabs } from "@/components/bundles/BundleKindTabs";
 import { BundleLabelModal } from "@/components/bundles/BundleLabelModal";
 import { BundleList, type BundlesView } from "@/components/bundles/BundleList";
 import { BundleWizard } from "@/components/bundles/BundleWizard";
@@ -26,6 +28,9 @@ import { BUNDLE_COLOR, MODULE_LABEL } from "@/components/bundles/bundleTokens";
 
 const NO_BUNDLES: Bundle[] = [];
 const VIEW_STORAGE_KEY = "tadaima-bundles-view";
+/** Pestaña en la URL (`?tipo=tomos`) para poder compartir el enlace directo. */
+const KIND_PARAM = "tipo";
+const kindFromParam = (value: string | null): BundleKind => (value === "tomos" ? "manga" : "product");
 
 function readStoredView(): BundlesView {
   try {
@@ -57,8 +62,13 @@ function LoadError({ message, retrying, onRetry }: { message: string; retrying: 
 /**
  * Paquetes (2026-10-07): combos de 2+ productos con su propio stock por tienda.
  * El admin elige tienda (o ve todas); gerente/cajero trabajan con la suya.
+ * Desde 2026-11-30 hay dos pestañas: paquetes de productos (PAQ-) y de tomos
+ * (PAQT-), que no se revuelven.
  */
 export function BundlesPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const kind = kindFromParam(searchParams.get(KIND_PARAM));
+  const isTomos = kind === "manga";
   const viewer = useBundleViewer();
   const { activeStore } = useActiveStore();
   const storesQuery = useStoresQuery({ active: true, enabled: viewer.isAdmin });
@@ -66,7 +76,7 @@ export function BundlesPage() {
   const [adminStoreId, setAdminStoreId] = useState<number | null>(() => activeStore?.id ?? null);
   const storeId = viewer.isAdmin ? adminStoreId : viewer.storeId;
 
-  const bundlesQuery = useBundlesQuery({ storeId });
+  const bundlesQuery = useBundlesQuery({ storeId, kind });
   const { invalidate, applyFresh } = useBundleCache();
   const bundles = bundlesQuery.data?.data ?? NO_BUNDLES;
 
@@ -80,6 +90,18 @@ export function BundlesPage() {
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [scanMiss, setScanMiss] = useState<string | null>(null);
+
+  const changeKind = (next: BundleKind) => {
+    if (next === kind) return;
+    setQuery("");
+    setScanMiss(null);
+    setSearchParams(current => {
+      const params = new URLSearchParams(current);
+      if (next === "manga") params.set(KIND_PARAM, "tomos");
+      else params.delete(KIND_PARAM);
+      return params;
+    }, { replace: true });
+  };
 
   const visible = useMemo(() => {
     const filtered = filterProductsByText(bundles, query);
@@ -95,7 +117,7 @@ export function BundlesPage() {
   const resolveScan = (code: string) => {
     const hit = findScannedProduct(bundles, code);
     if (hit) { setScanMiss(null); setQuery(""); setDialog({ kind: "detail", bundleId: hit.id }); }
-    else setScanMiss(`No hay paquetes con el código "${code.trim()}".`);
+    else setScanMiss(`No hay ${isTomos ? "paquetes de tomos" : "paquetes de productos"} con el código "${code.trim()}".`);
   };
   useBarcodeScanner({ onScan: resolveScan, enabled: dialog === null });
 
@@ -140,7 +162,9 @@ export function BundlesPage() {
           <div>
             <h1 className="text-[26px] font-black leading-tight" style={{ color: TEXT_HI }}>{MODULE_LABEL}</h1>
             <p className="text-[15px] font-semibold" style={{ color: TEXT_MD }}>
-              Junta varios productos en un paquete con su propio precio y código. Se vende en Caja como cualquier producto.
+              {isTomos
+                ? "Junta varios tomos en un paquete con su propio precio y código (PAQT-). Se vende en Caja y sale en Manga Nacional de los reportes."
+                : "Junta varios productos en un paquete con su propio precio y código. Se vende en Caja como cualquier producto."}
             </p>
           </div>
         </div>
@@ -164,10 +188,12 @@ export function BundlesPage() {
             data-testid="new-bundle-btn"
             data-tour="bundles-new"
           >
-            Nuevo paquete
+            {isTomos ? "Nuevo paquete de tomos" : "Nuevo paquete"}
           </PromoButton>
         </div>
       </header>
+
+      <BundleKindTabs value={kind} onChange={changeKind} />
 
       {!canOperate && (
         <p className="mb-4 rounded-2xl px-4 py-3 text-[15px] font-bold" style={{ ...tint(AMBER), color: TEXT_HI }}>
@@ -182,6 +208,7 @@ export function BundlesPage() {
         <LoadError message="No se pudieron cargar los paquetes. Revisa tu conexión." retrying={bundlesQuery.isFetching} onRetry={() => void bundlesQuery.refetch()} />
       ) : (
         <BundleList
+          kind={kind}
           bundles={visible}
           total={bundles.length}
           loading={bundlesQuery.isLoading}
@@ -206,6 +233,8 @@ export function BundlesPage() {
 
       {dialog?.kind === "wizard" && (
         <BundleWizard
+          key={kind}
+          kind={kind}
           defaultStoreId={storeId}
           stores={stores}
           viewer={viewer}
