@@ -54,6 +54,16 @@ describe("buildMangasListParams", () => {
     });
   });
 
+  it("chip Precargados → preloaded (2026-12-04)", () => {
+    expect(buildMangasListParams({ storeId: 2, filter: "preloaded" })).toEqual({
+      store_id: 2,
+      include_unassigned: true,
+      preloaded: true,
+      page: 1,
+      per_page: 20,
+    });
+  });
+
   it("chip Sin categoría → no_category", () => {
     expect(buildMangasListParams({ filter: "no_category" })).toEqual({
       no_category: true,

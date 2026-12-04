@@ -100,6 +100,16 @@ describe("buildProductsListParams — modo admin (página Productos)", () => {
     });
   });
 
+  it("'preloaded' mapea a preloaded:true (chip Precargados, 2026-12-04)", () => {
+    expect(buildProductsListParams({ withMeta: true, type: "product", filter: "preloaded" })).toEqual({
+      with_meta: true,
+      type: "product",
+      preloaded: true,
+      page: 1,
+      per_page: 100,
+    });
+  });
+
   it("'no_category' mapea a no_category:true y combina con tienda/búsqueda/paginación", () => {
     expect(buildProductsListParams({ withMeta: true, type: "product", filter: "no_category" })).toEqual({
       with_meta: true,

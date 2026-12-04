@@ -59,6 +59,7 @@ export function buildMangasListParams(
       : {}),
     ...(input.filter === 'out_of_stock' ? { out_of_stock: true } : {}),
     ...(input.filter === 'no_category' ? { no_category: true } : {}),
+    ...(input.filter === 'preloaded' ? { preloaded: true } : {}),
     page: input.page ?? 1,
     per_page: input.perPage ?? MANGAS_DEFAULT_PAGE_SIZE,
   }

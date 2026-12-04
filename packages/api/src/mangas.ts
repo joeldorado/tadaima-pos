@@ -26,6 +26,8 @@ export interface GetMangasParams {
   threshold?: number
   /** Sin NINGUNA categoría (pivote vacío). */
   no_category?: boolean
+  /** Precargados por el admin que la tienda aún no completa. */
+  preloaded?: boolean
 }
 
 interface MangasEnvelope {

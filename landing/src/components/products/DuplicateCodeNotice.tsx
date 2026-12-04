@@ -28,7 +28,7 @@ interface Props {
   onEditProduct?: (p: Product) => void;
   /** Tomo → "Editar tomo" (su propio modal, no el de producto). */
   onEditManga?: (p: Product) => void;
-  /** Tomo → "Cambiar existencia". */
+  /** Tomo, o producto precargado → "Cambiar existencia". */
   onOpenStock?: (p: Product) => void;
   fmt?: (n: number) => string;
 }
@@ -43,6 +43,7 @@ const ACTION_VIEW: Record<DuplicateAction, ActionView> = {
   "edit-product": { label: "Editar ese producto", icon: Pencil, testId: "duplicate-code-edit" },
   "edit-manga": { label: "Editar tomo", icon: Pencil, testId: "duplicate-code-edit" },
   "stock-manga": { label: "Cambiar existencia", icon: Boxes, testId: "duplicate-code-stock" },
+  "stock-product": { label: "Cambiar existencia", icon: Boxes, testId: "duplicate-code-stock" },
 };
 
 /**
@@ -71,6 +72,7 @@ export function DuplicateCodeNotice({
     "edit-product": onEditProduct,
     "edit-manga": onEditManga,
     "stock-manga": onOpenStock,
+    "stock-product": onOpenStock,
   };
   const FallbackIcon = isMangaMatch(main) ? BookOpen : Package;
 

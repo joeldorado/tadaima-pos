@@ -10,13 +10,15 @@ import { isSkuMatch, normalizeCode } from "./productCode";
 export interface CodeMatch {
   sku: string;
   product_type?: string | null;
+  /** Precargado rápido (2026-12-04): el admin lo dio de alta y falta completarlo. */
+  preloaded_at?: string | null;
 }
 
 /** "create": alta (ofrece abrir el existente). "edit": solo avisa. */
 export type DuplicateNoticeMode = "create" | "edit";
 
 /** Botones que puede llevar el aviso. */
-export type DuplicateAction = "edit-product" | "edit-manga" | "stock-manga";
+export type DuplicateAction = "edit-product" | "edit-manga" | "stock-manga" | "stock-product";
 
 /** Qué handlers tiene disponibles la pantalla que muestra el aviso. */
 export interface DuplicateActionHandlers {
@@ -33,6 +35,8 @@ export function isMangaMatch(match: Pick<CodeMatch, "product_type">): boolean {
 export function duplicateNoticeTitle(match: CodeMatch, code: string, mode: DuplicateNoticeMode): string {
   const manga = isMangaMatch(match);
   if (mode === "edit") return manga ? "Un tomo ya usa este código" : "Otro producto ya usa este código";
+  // Precargado: no es un choque, es justo el que la tienda tiene que completar.
+  if (match.preloaded_at) return manga ? "Este tomo ya está precargado: complétalo" : "Este producto ya está precargado: complétalo";
   if (isSkuMatch(match, code)) return manga ? "Este código ya es de un tomo" : "Este código ya existe";
   return manga
     ? "Este código ya es el código de barras de un tomo"
@@ -40,23 +44,34 @@ export function duplicateNoticeTitle(match: CodeMatch, code: string, mode: Dupli
 }
 
 /**
- * Botones del aviso. Solo en alta y solo para quien puede editar (admin /
- * gerente). Un tomo se edita en su propio modal (no en el de producto) y ofrece
- * cambiar su existencia; un producto normal, "Editar ese producto".
+ * Botones del aviso. Solo en alta. Quien puede editar (admin / gerente): un tomo
+ * se edita en su propio modal (no en el de producto) y ofrece cambiar su
+ * existencia; un producto normal, "Editar ese producto".
+ *
+ * Quien no puede editar (cajero) solo recibe "Cambiar existencia", y solo si lo
+ * que encontró está PRECARGADO: ponerle stock es lo que le toca a la tienda
+ * cuando llega la mercancía (2026-12-04). Precio y código siguen sin tocarse.
  */
 export function duplicateNoticeActions(
   match: CodeMatch,
   opts: { mode: DuplicateNoticeMode; canEdit: boolean; handlers: DuplicateActionHandlers },
 ): DuplicateAction[] {
-  if (opts.mode !== "create" || !opts.canEdit) return [];
+  if (opts.mode !== "create") return [];
   const { handlers } = opts;
+  if (!opts.canEdit) {
+    if (!match.preloaded_at || !handlers.stock) return [];
+    return [isMangaMatch(match) ? "stock-manga" : "stock-product"];
+  }
   if (isMangaMatch(match)) {
     return [
       ...(handlers.editManga ? (["edit-manga"] as const) : []),
       ...(handlers.stock ? (["stock-manga"] as const) : []),
     ];
   }
-  return handlers.editProduct ? ["edit-product"] : [];
+  return [
+    ...(handlers.editProduct ? (["edit-product"] as const) : []),
+    ...(match.preloaded_at && handlers.stock ? (["stock-product"] as const) : []),
+  ];
 }
 
 /**
@@ -64,6 +79,8 @@ export function duplicateNoticeActions(
  * editar, y cuando el código choca por SKU (el alta no va a proceder).
  */
 export function showAskManagerHint(match: CodeMatch, code: string, opts: { mode: DuplicateNoticeMode; canEdit: boolean }): boolean {
+  // Un precargado ya le ofrece "Cambiar existencia": no se le manda con el gerente.
+  if (match.preloaded_at) return false;
   return opts.mode === "create" && !opts.canEdit && isSkuMatch(match, code);
 }
 

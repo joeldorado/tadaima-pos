@@ -91,6 +91,13 @@ export interface Product {
   product_type?: ProductType
   /** Solo en paquetes: de productos o de tomos (2026-11-30). */
   bundle_kind?: BundleKind
+  /**
+   * Precargado rápido (2026-12-04): fecha en que el admin lo dio de alta con lo
+   * mínimo. null = producto normal o ya completado (stock + precio).
+   */
+  preloaded_at?: string | null
+  /** Quién lo precargó. */
+  preloaded_by_name?: string | null
   /** Promos NxM VIGENTES (Fase 3) — el motor de Caja elige la mejor por línea. */
   active_promotions?: ActiveProductPromotion[]
   created_at: string
@@ -215,6 +222,8 @@ export interface CreateProductInput {
     price_4?: number
     price_5?: number
   }
+  /** Precargado rápido (2026-12-04): solo cuenta si lo manda un admin. */
+  preloaded?: boolean
 }
 
 export interface UpdateProductInput {
@@ -1273,6 +1282,9 @@ export interface Manga {
    */
   is_assigned?: boolean
   image_url: string | null
+  /** Precargado rápido (2026-12-04): ver Product.preloaded_at. */
+  preloaded_at?: string | null
+  preloaded_by_name?: string | null
   created_at: string
   updated_at: string
 }
@@ -1307,6 +1319,8 @@ export interface CreateMangaInput {
   price_4?: number | null
   price_5?: number | null
   stock?: number
+  /** Precargado rápido (2026-12-04): solo cuenta si lo manda un admin. */
+  preloaded?: boolean
 }
 
 export interface UpdateMangaInput {

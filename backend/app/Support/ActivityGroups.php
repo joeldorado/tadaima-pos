@@ -53,6 +53,7 @@ final class ActivityGroups
         'product.force_deleted'       => ['producto',  'Producto eliminado (total)'],
         'product.store_price_updated' => ['producto',  'Precio por tienda cambiado'],
         'product.store_price_removed' => ['producto',  'Precio por tienda quitado'],
+        'product.preload_completed'   => ['producto',  'Precargado completado'],
         'manga.created'               => ['producto',  'Tomo creado'],
         'manga.updated'               => ['producto',  'Tomo editado'],
         'manga.deleted'               => ['producto',  'Tomo eliminado'],

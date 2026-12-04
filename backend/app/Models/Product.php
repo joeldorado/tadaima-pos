@@ -43,6 +43,9 @@ class Product extends Model
         'featured' => 'boolean',
         'catalog_visible' => 'boolean',
         'catalog_position' => 'integer',
+        // Precargado rápido (2026-12-04): NULL = producto normal. Tampoco va en
+        // $fillable: solo la escribe App\Support\PreloadedProduct.
+        'preloaded_at' => 'datetime',
     ];
 
     protected $attributes = [
@@ -99,6 +102,12 @@ class Product extends Model
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class, 'supplier_id');
+    }
+
+    /** Admin que lo precargó (2026-12-04); null = producto normal o ya completado. */
+    public function preloadedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'preloaded_by');
     }
 
     // ─── Paquetes (2026-10-07) ────────────────────────────────────────────────

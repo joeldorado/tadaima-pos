@@ -19,6 +19,8 @@ import { isEmptyMangaBatchDraft } from '@/lib/mangaBatchDraft'
 import { useCodeLookup, fetchCodeLookup } from '@/hooks/useCodeLookup'
 import { findBatchDuplicateIds, findSkuOwner, isMangaMatch } from '@/lib/duplicateCodeActions'
 import { DuplicateCodeNotice } from '@/components/products/DuplicateCodeNotice'
+import { isAdmin as isAdminRole } from '@/lib/permisos'
+import { batchPreloadConfirm, batchStockOk, tomosWithoutStock, type TomoStock as PendingTomoStock } from '@/lib/preload'
 
 // ─── Design tokens ────────────────────────────────────────────────────────────
 
@@ -314,12 +316,25 @@ export function MangaBatchModal({
   // una tienda. Antes el botón se activaba con solo nombre+precio y se creaban
   // tomos sin existencias (QA Joel 2026-06-11 — la tienda preseleccionada no
   // cuenta como stock asignado hasta darle "Agregar" y capturar cantidades).
-  const stockOk = warehouseGroups.length > 0 && tomos
+  //
+  // Precargado rápido (2026-12-04): el admin sí puede registrar tomos en 0;
+  // antes de hacerlo confirma, para no repetir aquel accidente. Los demás
+  // roles conservan el candado. Reglas en lib/preload.
+  const isAdmin = isAdminRole(user?.roles)
+  const pendingStocks: PendingTomoStock[] = tomos
     .filter(t => t.status !== 'ok')
-    .every(t => warehouseGroups.reduce((sum, g) => {
-      const s = g.tomoStocks.find(ts => ts.tomoId === t.id)
-      return sum + (parseInt(s?.cantidad || '0') || 0)
-    }, 0) > 0)
+    .map(t => ({
+      id: t.id,
+      totalStock: warehouseGroups.reduce((sum, g) => {
+        const s = g.tomoStocks.find(ts => ts.tomoId === t.id)
+        return sum + (parseInt(s?.cantidad || '0') || 0)
+      }, 0),
+    }))
+  const stockOk = batchStockOk(isAdmin, warehouseGroups.length > 0, pendingStocks)
+  const preloadConfirmText = batchPreloadConfirm(isAdmin, pendingStocks)
+  const [confirmPreload, setConfirmPreload] = useState(false)
+  // Si cambia lo capturado, la confirmación se vuelve a pedir.
+  useEffect(() => { setConfirmPreload(false) }, [preloadConfirmText])
 
   const tabValid: Record<Tab, boolean> = {
     tomos:      nombreOk,
@@ -482,6 +497,8 @@ export function MangaBatchModal({
           price_4: toPrice(prices.price4),
           price_5: toPrice(prices.price5),
           stock: totalStock,
+          // El servidor ignora la marca si quien la manda no es admin.
+          ...(isAdmin && totalStock <= 0 ? { preloaded: true } : {}),
         })
 
         // Upload image if provided (non-blocking on failure)
@@ -507,7 +524,7 @@ export function MangaBatchModal({
 
     setSubmitting(false)
     if (!anyError) { clearDraft(); void clearDraftFiles(draftKey); onSuccess(); onClose() }
-  }, [canSave, series, prices, warehouseGroups, tomos, onSuccess, onClose, clearDraft, draftKey, markBlockedCodes])
+  }, [canSave, series, prices, warehouseGroups, tomos, onSuccess, onClose, clearDraft, draftKey, markBlockedCodes, isAdmin])
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -541,7 +558,7 @@ export function MangaBatchModal({
             { label: 'Nombre',             done: nombreOk },
             { label: 'Precio Normal',      done: precioOk },
             { label: `${tomos.length} tomo${tomos.length !== 1 ? 's' : ''}`, done: tomosOk },
-            { label: 'Stock',              done: stockOk },
+            { label: isAdmin ? 'Stock (opcional)' : 'Stock', done: isAdmin ? tomosWithoutStock(pendingStocks).length === 0 : stockOk },
           ]).map(item => (
             <div key={item.label} className="flex items-center gap-1.5">
               {item.done
@@ -894,6 +911,16 @@ export function MangaBatchModal({
           )}
         </div>
 
+        {confirmPreload && preloadConfirmText && (
+          <div
+            className="mx-6 mb-3 rounded-2xl px-4 py-2.5 text-[11px] font-bold"
+            style={{ background: 'rgba(251,146,60,0.08)', border: '1px solid rgba(251,146,60,0.35)', color: '#FB923C' }}
+            data-testid="preload-confirm"
+          >
+            {preloadConfirmText} La tienda pone las existencias cuando llegue la mercancía.
+          </div>
+        )}
+
         {/* ── Footer ──────────────────────────────────────────────────────── */}
         <div className="p-6 flex items-center justify-between gap-4" style={{ borderTop: BORDER_PANEL }}>
           <div className="flex items-center gap-3 text-xs" style={{ color: T.textMuted }}>
@@ -923,12 +950,18 @@ export function MangaBatchModal({
               Cancelar
             </button>
             <button
-              onClick={handleSubmit} disabled={!canSave}
+              onClick={() => {
+                if (preloadConfirmText && !confirmPreload) { setConfirmPreload(true); return }
+                void handleSubmit()
+              }}
+              disabled={!canSave}
               className="flex items-center gap-2 px-8 py-2.5 text-sm font-bold transition-all shadow-lg shadow-red-500/20"
               style={{ ...T.btnRed, opacity: canSave ? 1 : 0.4, cursor: canSave ? 'pointer' : 'not-allowed' }}
             >
               {submitting ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={16} />}
-              Registrar {pendingCount} tomo{pendingCount !== 1 ? 's' : ''}
+              {confirmPreload && preloadConfirmText
+                ? 'Sí, registrar'
+                : `Registrar ${pendingCount} tomo${pendingCount !== 1 ? 's' : ''}`}
             </button>
           </div>
         </div>

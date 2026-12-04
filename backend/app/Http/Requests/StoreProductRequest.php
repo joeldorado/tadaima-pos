@@ -25,6 +25,9 @@ class StoreProductRequest extends FormRequest
             'supplier_id'   => ['nullable', 'integer', 'exists:suppliers,id'],
             'cost'          => ['nullable', 'numeric', 'min:0'],
             'active'        => ['boolean'],
+            // Precargado rápido (2026-12-04): solo cuenta si lo manda un admin
+            // (App\Support\PreloadedProduct); la app móvil no lo manda.
+            'preloaded'     => ['sometimes', 'boolean'],
 
             'prices'          => ['nullable', 'array'],
             'prices.price_1'  => ['nullable', 'numeric', 'min:0'],

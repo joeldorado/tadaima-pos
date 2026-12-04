@@ -69,6 +69,11 @@ class MangaCompatResource extends JsonResource
             // esta tienda ("No asignado" → la sucursal le agrega stock).
             'is_assigned'           => $this->when(isset($product->is_assigned), fn () => (bool) $product->is_assigned),
             'image_url'             => $firstImg?->url ?: null,
+            // Precargado rápido (2026-12-04): ver ProductResource.
+            'preloaded_at'          => $product->preloaded_at?->toISOString(),
+            'preloaded_by_name'     => $product->preloaded_at !== null && $product->relationLoaded('preloadedBy')
+                ? $product->preloadedBy?->name
+                : null,
             'created_at'            => $product->created_at?->toISOString(),
             'updated_at'            => $product->updated_at?->toISOString(),
         ];

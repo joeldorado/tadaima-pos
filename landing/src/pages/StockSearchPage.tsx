@@ -141,7 +141,19 @@ function ProductStockRow({
 
       <div className="flex-1 min-w-0">
         <p className="text-sm font-bold truncate" style={{ color: 'var(--td-text-hi)' }}>{item.name}</p>
-        <p className="text-[11px] font-mono truncate mb-2" style={{ color: 'var(--td-text-lo)' }}>{item.sku || 'Sin SKU'}</p>
+        <p className="text-[11px] font-mono truncate mb-2" style={{ color: 'var(--td-text-lo)' }}>
+          {item.sku || 'Sin SKU'}
+          {item.preloaded && (
+            <span
+              className="ml-2 px-1.5 py-0.5 rounded-md font-sans font-black uppercase tracking-wide"
+              style={{ fontSize: 9, color: '#FB923C', background: 'rgba(251,146,60,0.13)', border: '1px solid rgba(251,146,60,0.35)' }}
+              title="Dado de alta con lo mínimo: falta completarlo cuando llegue la mercancía"
+              data-testid="preloaded-badge"
+            >
+              Precargado
+            </span>
+          )}
+        </p>
 
         {/* Chips de stock por tienda */}
         <div className="flex flex-wrap gap-1.5">
