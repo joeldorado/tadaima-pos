@@ -43,6 +43,7 @@ import { useUsersQuery } from "@/hooks/queries/useUsers";
 import { useRolesQuery } from "@/hooks/queries/useRoles";
 import { useCategoriesQuery } from "@/hooks/queries/useCategories";
 import { queryKeys } from "@/lib/queryKeys";
+import { invalidateStockQueries } from "@/lib/stockCaches";
 import { isValidEmail, isValidPhone } from "@/lib/validation";
 import { warehouseTypeLabel, warehouseTypeBadgeColor, warehouseOptionLabel } from "@/lib/warehouse";
 
@@ -1310,6 +1311,7 @@ function TabCategorias() {
 
 // ─── TAB: Inventario ──────────────────────────────────────────────────────────
 function TabInventario() {
+  const queryClient = useQueryClient();
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]);
@@ -1352,6 +1354,7 @@ function TabInventario() {
       toast.success("Stock actualizado");
       setEditing(null);
       void load();
+      void invalidateStockQueries(queryClient);
     } catch {
       toast.error("Error al actualizar stock");
     }

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { Product, PriceLevel } from "@/types/pos";
 import { toCartProduct } from "@/lib/productAdapter";
+import { applyFreshStock, buildStockIndex, syncCartStock } from "@/lib/cajaStock";
 import { ImageWithFallback } from "@/components/figma/ImageWithFallback";
 import { UserAvatar } from "@/components/UserAvatar";
 import { ProductCatalogModal } from "@/components/ProductCatalogModal";
@@ -817,7 +818,7 @@ export function SellPage() {
   // Merge top 200 + search results into a single dedupe'd pool. Search results
   // bring in products that aren't in the top — they get filtered locally by
   // `filteredProds` along with the cached ones.
-  const products: Product[] = useMemo(() => {
+  const pooledProducts: Product[] = useMemo(() => {
     const seen = new Set(topProducts.map(p => p.id));
     const extra: Product[] = (productsSearchQuery.data?.data ?? [])
       .filter(p => p.active && !seen.has(String(p.id)))
@@ -835,6 +836,44 @@ export function SellPage() {
     [mesas]
   );
   const cartPolicyQuery = useCartProductsPolicyQuery(cartProductIds, activeStore?.id);
+
+  // Stock de Exhibición más reciente entre las tres consultas (lib/cajaStock.ts).
+  // Antes mandaba la lista: un producto que otra caja agotó seguía con stock
+  // aunque la búsqueda ya lo trajera en 0 (Macro y Centro, 2026-12-03).
+  const freshStockById = useMemo(
+    () => buildStockIndex([
+      { updatedAt: productsQuery.dataUpdatedAt, items: productsQuery.data?.data ?? [] },
+      { updatedAt: productsSearchQuery.dataUpdatedAt, items: productsSearchQuery.data?.data ?? [] },
+      { updatedAt: cartPolicyQuery.dataUpdatedAt, items: cartPolicyQuery.data?.data ?? [] },
+    ]),
+    [
+      productsQuery.data, productsQuery.dataUpdatedAt,
+      productsSearchQuery.data, productsSearchQuery.dataUpdatedAt,
+      cartPolicyQuery.data, cartPolicyQuery.dataUpdatedAt,
+    ]
+  );
+  const products: Product[] = useMemo(
+    () => applyFreshStock(pooledProducts, freshStockById) as Product[],
+    [pooledProducts, freshStockById]
+  );
+
+  // El stock congelado en cada línea del carrito también se pone al día: cada
+  // producto que entra al carrito dispara la consulta `?ids=`, así el cajero se
+  // entera al agregarlo y no hasta cobrar.
+  useEffect(() => {
+    if (freshStockById.size === 0) return;
+    const result = syncCartStock(mesas, freshStockById);
+    if (!result.changed) return;
+    setMesas(result.mesas as Mesa[]);
+    for (const line of result.short.slice(0, 2)) {
+      toast.warning(
+        line.available <= 0
+          ? `«${line.productName}» ya no tiene stock en Exhibición: se vendió en otra caja.`
+          : `De «${line.productName}» solo queda${line.available === 1 ? "" : "n"} ${line.available} en Exhibición y la venta lleva ${line.quantity}.`,
+        { id: `cart-stock-${line.lineId}`, duration: 8000, style: AMBER_TOAST }
+      );
+    }
+  }, [freshStockById, mesas]);
 
   const freshPolicyById = useMemo(
     () => buildPolicyIndex([
@@ -1833,6 +1872,11 @@ export function SellPage() {
     if (total === undefined) return undefined;
     return Math.max(0, total - reservedInOtherMesas(product.id, currentMesaId));
   }, [reservedInOtherMesas]);
+
+  // Sin piezas en Exhibición en una venta normal (la preventa no usa ese stock).
+  const isSoldOutInCaja = (p: Product): boolean =>
+    !activeMesa?.isPreventa && p.is_assigned !== false
+    && p.stock_details !== undefined && p.stock_details.tienda <= 0;
 
   // Abre el modal "Agregar stock" para un producto/tomo no asignado a esta tienda.
   // Paquetes (2026-10-07): su stock se ARMA desde el menú Paquetes, no se captura aquí.
@@ -5869,7 +5913,18 @@ export function SellPage() {
                                 );
                               })()}
                             </p>
-                            <p className="text-[11px] uppercase tracking-[0.15em] mt-0.5" style={{ color: "var(--td-text-ghost)" }}>{p.sku}</p>
+                            <p className="text-[11px] uppercase tracking-[0.15em] mt-0.5" style={{ color: "var(--td-text-ghost)" }}>
+                              {p.sku}
+                              {isSoldOutInCaja(p) && (
+                                <span style={{
+                                  marginLeft: 8, padding: "1px 7px", borderRadius: 6,
+                                  fontSize: 10, fontWeight: 900, letterSpacing: "0.06em",
+                                  color: "#f87171", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)",
+                                }}>
+                                  Agotado
+                                </span>
+                              )}
+                            </p>
 
                             {/* Restricción de pago — pill notorio (Joel 2026-06-13)
                                 para que el cajero vea de inmediato si el artículo
@@ -5940,7 +5995,7 @@ export function SellPage() {
                                   key={lvl.level}
                                   onClick={e => { e.stopPropagation(); void addToCart(p, lvl.level); setSearch(""); }}
                                   className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-colors"
-                                  style={{ background: `rgba(${rgb},0.07)`, borderColor: `rgba(${rgb},0.25)` }}
+                                  style={{ background: `rgba(${rgb},0.07)`, borderColor: `rgba(${rgb},0.25)`, opacity: isSoldOutInCaja(p) ? 0.45 : 1 }}
                                   onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = `rgba(${rgb},0.16)`; }}
                                   onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = `rgba(${rgb},0.07)`; }}
                                   title={`Agregar a ${lvl.label}`}

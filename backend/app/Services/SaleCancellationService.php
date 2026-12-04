@@ -568,8 +568,9 @@ class SaleCancellationService
             ['product_id' => $productId, 'warehouse_id' => $warehouse->id],
             ['quantity' => 0],
         );
-        $inventory->quantity = (float) $inventory->quantity + $quantity;
-        $inventory->save();
+        // increment() suma en la base (quantity = quantity + N): leer-sumar-guardar
+        // perdía la devolución si otra caja vendía el mismo producto a la vez.
+        $inventory->increment('quantity', $quantity);
 
         InventoryMovement::create([
             'product_id'   => $productId,

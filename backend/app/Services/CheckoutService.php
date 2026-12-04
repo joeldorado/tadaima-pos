@@ -554,6 +554,14 @@ class CheckoutService
         // (A bloquea producto 1→2, B bloquea 2→1 → MySQL aborta una transacción).
         $orderedItems = $draftItems->sortBy('product_id')->values();
 
+        // El mismo producto puede venir en 2+ líneas (p. ej. una pieza dañada
+        // aparte). El stock se valida contra el TOTAL pedido del producto: por
+        // línea, stock 1 con dos líneas de 1 pasaba y dejaba el inventario en −1.
+        $neededByProduct = [];
+        foreach ($draftItems as $draftItem) {
+            $neededByProduct[$draftItem->product_id] = ($neededByProduct[$draftItem->product_id] ?? 0.0) + (float) $draftItem->quantity;
+        }
+
         // Prefetch de bodegas activas de la tienda — una sola query antes del
         // loop reemplaza N×2 subqueries correlacionadas (`whereHas`) por item.
         // Cloud SQL ejecuta `whereIn` con índice directo sobre warehouse_id en
@@ -585,8 +593,9 @@ class CheckoutService
                     ->get();
 
             $stockInStore = (float) $inventories->sum('quantity');
+            $needed = $neededByProduct[$item->product_id];
 
-            if ($stockInStore < $item->quantity) {
+            if ($stockInStore < $needed) {
                 $name = $item->product?->name ?? "producto ID:{$item->product_id}";
 
                 // Pista de bodega: si hay backstock atrás, avisar para que lo
@@ -605,13 +614,13 @@ class CheckoutService
                     ? " Hay {$bodegaQty} en bodega — muévelo a Exhibición para venderlo."
                     : ($stockInStore <= 0 ? " Otro cajero acaba de vender las últimas unidades." : '');
                 throw new \DomainException(
-                    "Stock insuficiente en Exhibición para '{$name}'. Disponible: {$stockInStore}, solicitado: {$item->quantity}.{$suffix}"
+                    "Stock insuficiente en Exhibición para '{$name}'. Disponible: {$stockInStore}, solicitado: {$needed}.{$suffix}"
                 );
             }
 
             // Asignar a UNA bodega con stock suficiente para el descuento físico.
             // Preferimos la de mayor cantidad para minimizar fragmentación.
-            $inventory = $inventories->first(fn ($inv) => (float) $inv->quantity >= (float) $item->quantity);
+            $inventory = $inventories->first(fn ($inv) => (float) $inv->quantity >= $needed);
 
             // Fallback raro: stock total alcanza pero ninguna bodega individual
             // tiene la cantidad solicitada — inventario fragmentado entre varias
@@ -619,7 +628,7 @@ class CheckoutService
             if (! $inventory) {
                 $name = $item->product?->name ?? "producto ID:{$item->product_id}";
                 throw new \DomainException(
-                    "Stock disponible para '{$name}' pero ninguna bodega individual tiene {$item->quantity} unidades — inventario fragmentado, contacta admin."
+                    "Stock disponible para '{$name}' pero ninguna bodega individual tiene {$needed} unidades — inventario fragmentado, contacta admin."
                 );
             }
 

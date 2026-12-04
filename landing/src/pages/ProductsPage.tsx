@@ -33,6 +33,7 @@ import { paginationRangeLabel } from "@/lib/paginationLabel";
 import { useStoresQuery } from "@/hooks/queries/useStores";
 import { useWarehousesQuery } from "@/hooks/queries/useWarehouses";
 import { queryKeys } from "@/lib/queryKeys";
+import { invalidateStockQueries } from "@/lib/stockCaches";
 import { generateBarcode, generatePlaceholderSku } from "@/lib/barcode";
 import { isSkuMatch } from "@/lib/productCode";
 import { useCodeLookup } from "@/hooks/useCodeLookup";
@@ -2281,15 +2282,21 @@ export function ProductsPage() {
       // Inventario por ubicación: fire-and-forget como siempre, independiente
       // del resultado del guardado de los campos principales de abajo (cada
       // falla ya tiene su propio toast por ubicación).
+      const stockSaves: Promise<unknown>[] = [];
       for (const loc of p.stockUbicaciones) {
         if (loc.warehouseId !== undefined && loc.warehouseId > 0) {
-          void updateInventory(p.id, loc.warehouseId, {
+          stockSaves.push(updateInventory(p.id, loc.warehouseId, {
             quantity: loc.quantity ?? loc.stock ?? 0,
           }).catch((err: unknown) => {
             const msg = (err as { message?: string }).message ?? 'Error al actualizar stock';
             toast.error(`Stock no actualizado en ${loc.ubicacion}: ${msg}`);
-          });
+          }));
         }
+      }
+      // Refrescar cuando el stock YA se guardó: el refresco de abajo puede
+      // llegar antes y dejar el número viejo en Caja y en la tabla.
+      if (stockSaves.length > 0) {
+        void Promise.all(stockSaves).then(() => invalidateStockQueries(queryClient));
       }
 
       // Persist product field changes to backend

@@ -229,7 +229,9 @@ export function useProductsLightQuery(
     // refetchOnMount default (true): cuando ProductsPage crea/edita/borra
     // un producto e invalida el cache, al volver a Caja se hace refetch
     // automático y el cajero ve los productos nuevos sin recargar.
-    refetchOnReconnect: false,
+    // Al volver la red se vuelve a pedir: lo vendido mientras no había conexión
+    // dejaba agotados a la vista (2026-12-03).
+    refetchOnReconnect: true,
   })
 }
 
