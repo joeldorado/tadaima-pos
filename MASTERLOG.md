@@ -4,6 +4,23 @@
 
 ---
 
+### Sesión 2026-12-03 (b) — Stock en vivo con Supabase Realtime, desplegado APAGADO (PR #132) — rev tadaima-00183-coj
+
+**Origen:** Joel: que el stock de Caja se actualice solo en todas las PCs, sin recargas («usemos el live de Supabase»). Sigue al arreglo del PR #130.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00181-qib`. **Migración aditiva** (`2026_12_03_000001_install_stock_realtime_broadcast`): no toca datos; crea la función `tadaima_broadcast_stock`, el trigger en `inventory` y la política `tadaima_pos_stock_read` en `realtime.messages`. El trigger vive en la base, así que regresar la revisión NO lo quita. Para quitarlo:
+> `DROP TRIGGER tadaima_inventory_broadcast_stock ON inventory;` y `DROP POLICY tadaima_pos_stock_read ON realtime.messages;`
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00181-qib=100 --project tadaimapos --region us-east1`
+
+- **Estado: APAGADO.** Faltan las tres variables en Cloud Run (`SUPABASE_REALTIME_URL`, `SUPABASE_REALTIME_KEY`, `SUPABASE_REALTIME_JWT_SECRET`). Sin ellas `GET /realtime/token` responde `enabled: false`, la web no abre conexión y Caja funciona igual que con el PR #130 (botón «Actualizar»).
+- **Lo que sí quedó activo:** el trigger. Desde este deploy cada cambio de stock guarda un aviso en `realtime.messages` (canal privado `stock:store:{id}`); Supabase los borra a los 3 días. Nadie los escucha hasta encender. El aviso va en un bloque `EXCEPTION`: si falla, la venta se guarda igual.
+- **Diseño:** Broadcast desde la base (`realtime.send` en el trigger, cero viajes extra desde PHP), no Postgres Changes: las tablas siguen sin permisos para `anon`/`authenticated`. Laravel firma un JWT de 1 h con la tienda del usuario (`RealtimeToken`); la política solo deja escuchar el canal de esa tienda (admin: cualquiera). La web parcha la lista de Caja con el aviso y no re-consulta (`lib/stockRealtime.ts`, `lib/stockRealtimeClient.ts`, `useStockRealtime`); indicador «Stock en vivo» junto a «Actualizar». Detalle en `AGENTS.md`.
+- **Validación:** phpunit 1100 ✓; Postgres 17 local 120 ✓ (trigger contra un `realtime.send` de mentira, incluido «si el aviso falla el stock se guarda igual»); vitest 1105 ✓; `vite build` ✓ (la librería va en un chunk aparte de 57 KB que solo se baja si está encendido). Candidato y dominio: `/`, `/login`, `/caja`, `/tadaimaus/` 200, API y `/realtime/token` 401 sin token, migración DONE, sin errores en logs. En la base (solo lectura): trigger y política presentes, 0 permisos de `anon`/`authenticated` sobre tablas.
+- **Sin respaldo aparte:** Joel aprobó «despliega apagado»; no se hizo copia a otro proyecto porque la migración no toca datos y se quita con los dos `DROP` de arriba.
+- **Para encender (pendiente de Joel):** subir el JWT secret (legacy) de Supabase a Secret Manager como `supabase-realtime-jwt-secret` y actualizar el servicio con `--update-env-vars` (URL y llave publicable) y `--update-secrets`. Después: prueba con dos navegadores de la misma tienda y confirmar que un gerente de otra tienda no recibe avisos.
+- **Pendientes:** el trigger todavía no ha disparado con un movimiento real (el deploy fue con las tiendas cerradas): revisar `realtime.messages` tras la primera venta. Imports masivos generan un aviso por renglón. Fase 3 (notificaciones en vivo) y fase 4 (app móvil, repo aparte) sin empezar. Prueba en tienda con dos cajas del PR #130 sigue pendiente.
+- **En prod 2026-12-03 (Tijuana).**
+
 ### Sesión 2026-12-03 — Caja: un producto agotado en otra caja ya no sale con stock (PR #130) — rev tadaima-00181-qib
 
 **Origen:** Macro y Centro: cuando un producto se termina, les sigue apareciendo en Caja.
