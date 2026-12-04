@@ -101,6 +101,7 @@ import { GIFT_COLOR } from "@/lib/giftLine";
 import { PromoPaymentAlertModal } from "@/components/sell/PromoPaymentAlertModal";
 import { withLineComment } from "@/lib/lineComment";
 import { methodForcesNormalPrice, repriceForSocio, repriceOnPaymentChange, socioBadge, socioOptionNote } from "@/lib/socioPrice";
+import { hasSalePrice, NO_SALE_PRICE_MESSAGE } from "@/lib/preload";
 import { buildMixedCheckout, buildSaleDirectItems, findMesaWithFolio, folioWrongStoreMessage, staleFolioError, unloadFolioFromMesa } from "@/lib/mixedCheckout";
 import { DISCOUNT_REASON_LABELS, SURCHARGE_REASON_LABELS } from "@/lib/discountReasons";
 import type { HistorialEntry } from "@/hooks/queries/useHistorial";
@@ -1917,6 +1918,12 @@ export function SellPage() {
    */
   const addScanToCart = (product: Product, priceLevel: PriceLevel = "a"): void => {
     const mesaId = activeMesa.id;
+    // Sin precio no se vende (precargado con solo costo, 2026-12-04): el
+    // servidor también lo rechaza; aquí se avisa antes de armar la venta.
+    if (!activeMesa?.isPreventa && !hasSalePrice(product)) {
+      toast.error(`${product.name}: ${NO_SALE_PRICE_MESSAGE}`);
+      return;
+    }
     // Socio Tadaima sin tarjeta → el item entra con precio socio (b).
     if (priceLevel === "a" && activeMesa?.customerSocioEligible && !activeMesa?.isPreventa && !methodForcesNormalPrice(activeMesa?.paymentMethod) && (product.price_b ?? 0) > 0) {
       priceLevel = "b";
@@ -2012,6 +2019,11 @@ export function SellPage() {
 
   const addToCart = (product: Product, priceLevel: PriceLevel = "a", quantity: number = 1) => {
     const mesaId = activeMesa.id;
+    // Sin precio no se vende (ver addScanToCart).
+    if (!activeMesa?.isPreventa && !hasSalePrice(product)) {
+      toast.error(`${product.name}: ${NO_SALE_PRICE_MESSAGE}`);
+      return;
+    }
     // Socio Tadaima sin tarjeta → el item entra con precio socio (b), salvo que
     // el cajero haya forzado nivel mayorista (c/d/e) o el producto no tenga
     // precio socio configurado (price_b).
@@ -6003,8 +6015,8 @@ export function SellPage() {
                                   <span className="text-[11px] font-black uppercase tracking-widest" style={{ color: `rgba(${rgb},0.9)` }}>
                                     {lvl.label}
                                   </span>
-                                  <span className="text-lg font-black" style={{ color: PRICE_LEVEL_COLORS[lvl.level] }}>
-                                    {fmt(lvl.price)}
+                                  <span className={lvl.price > 0 ? "text-lg font-black" : "text-[11px] font-black uppercase"} style={{ color: PRICE_LEVEL_COLORS[lvl.level] }}>
+                                    {lvl.price > 0 ? fmt(lvl.price) : "Sin precio"}
                                   </span>
                                 </button>
                               );

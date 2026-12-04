@@ -484,6 +484,15 @@ class CheckoutService
 
             $allowed   = $this->allowedPricesFor($product);
             if (empty($allowed)) {
+                // Precargado sin precio (2026-12-04): un producto sin ningún
+                // precio no se cobra en $0 por accidente. El regalo sí pasa
+                // (ya va en $0) y un precio manual > 0 sigue como siempre.
+                if (empty($item['is_gift']) && round((float) $item['price'], 2) <= 0) {
+                    throw new \DomainException(
+                        "'{$product->name}' no tiene precio. Captúralo en Productos antes de venderlo."
+                    );
+                }
+
                 continue; // sin precios de catálogo → nada que validar
             }
 

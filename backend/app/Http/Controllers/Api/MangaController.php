@@ -14,6 +14,7 @@ use App\Models\ProductMangaDetail;
 use App\Models\SystemLog;
 use App\Services\ProductDeletionService;
 use App\Support\BundleCost;
+use App\Support\PreloadedProduct;
 use App\Support\ProductAuditSnapshot;
 use App\Support\StockSql;
 use App\Support\TomoCost;
@@ -52,7 +53,9 @@ class MangaController extends Controller
 
         $query = Product::query()
             ->ofType(Product::TYPE_MANGA)
-            ->with(['mangaDetails', 'price', 'images', 'categories:product_categories.id,name'])
+            ->with(['mangaDetails', 'price', 'images', 'categories:product_categories.id,name', 'preloadedBy:id,name'])
+            // Chip «Precargados» (2026-12-04): misma definición que /products/stats.
+            ->when($request->boolean('preloaded'), fn ($q) => $q->whereNotNull('preloaded_at'))
             ->when($request->filled('active'), fn ($q) => $q->where(
                 'active',
                 filter_var($request->active, FILTER_VALIDATE_BOOLEAN),
@@ -205,7 +208,7 @@ class MangaController extends Controller
     {
         $data = $request->validated();
 
-        $product = DB::transaction(function () use ($data) {
+        $product = DB::transaction(function () use ($data, $request) {
             // Mapear campos legacy de manga a campos de product.
             $product = Product::create([
                 'name'         => $data['name'],
@@ -240,10 +243,15 @@ class MangaController extends Controller
                 ]);
             }
 
+            // Precargado rápido (2026-12-04): solo admin; de otro rol se ignora.
+            if (PreloadedProduct::requested($request)) {
+                PreloadedProduct::mark($product, $request->user());
+            }
+
             return $product;
         });
 
-        $product->load(['mangaDetails', 'price', 'images', 'categories:product_categories.id,name'])
+        $product->load(['mangaDetails', 'price', 'images', 'categories:product_categories.id,name', 'preloadedBy:id,name'])
                 ->loadSum('inventory', 'quantity');
 
         SystemLog::write(
@@ -256,7 +264,7 @@ class MangaController extends Controller
                 'name'          => $product->name,
                 'volume_number' => $data['volume_number'] ?? null,
                 'editorial'     => $data['editorial']     ?? null,
-            ],
+            ] + ($product->preloaded_at !== null ? ['preloaded' => true] : []),
         );
 
         return $this->success(new MangaCompatResource($product), 'Manga creado.', 201);
@@ -343,7 +351,12 @@ class MangaController extends Controller
             return $bundlesCost;
         });
 
-        $manga->load(['mangaDetails', 'price', 'images', 'categories:product_categories.id,name'])
+        // Precargado (2026-12-04): con precio y stock la marca se quita sola.
+        if ($manga->preloaded_at !== null && PreloadedProduct::settle($manga->id, $manga->name)) {
+            $manga->forceFill(['preloaded_at' => null, 'preloaded_by' => null])->syncOriginal();
+        }
+
+        $manga->load(['mangaDetails', 'price', 'images', 'categories:product_categories.id,name', 'preloadedBy:id,name'])
               ->loadSum('inventory', 'quantity');
 
         // Diff: producto + detalles. Solo registra si hubo cambios reales.

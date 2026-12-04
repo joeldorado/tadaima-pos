@@ -23,6 +23,8 @@ class StoreMangaRequest extends FormRequest
             'public_price'          => ['required', 'numeric', 'min:0'],
             'profit_margin_percent' => ['required', 'numeric', 'min:0', 'max:100'],
             'active'                => ['nullable', 'boolean'],
+            // Precargado rápido (2026-12-04): solo cuenta si lo manda un admin.
+            'preloaded'             => ['sometimes', 'boolean'],
             // Categorías múltiples (2026-08-17)
             'category_ids'          => ['nullable', 'array'],
             'category_ids.*'        => ['integer', 'exists:product_categories,id'],

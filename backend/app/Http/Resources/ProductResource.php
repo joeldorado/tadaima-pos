@@ -161,6 +161,13 @@ class ProductResource extends JsonResource
                 ])->values()
                 : [],
 
+            // Precargado rápido (2026-12-04): fecha y quién lo precargó; null =
+            // producto normal o ya completado por la tienda.
+            'preloaded_at' => $this->preloaded_at?->toISOString(),
+            'preloaded_by_name' => $this->preloaded_at !== null && $this->relationLoaded('preloadedBy')
+                ? $this->preloadedBy?->name
+                : null,
+
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];

@@ -12,7 +12,7 @@ import {
   ArrowUp, ArrowDown, ArrowUpDown,
   Trash2, Pencil, PackageX, TicketPercent,
   ChevronDown, SlidersHorizontal, FolderX,
-  History,
+  History, PackagePlus,
 } from "lucide-react";
 import { useActiveStore } from "@/contexts/StoreContext";
 import { useAuth } from "@tadaima/auth";
@@ -36,6 +36,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { invalidateStockQueries } from "@/lib/stockCaches";
 import { generateBarcode, generatePlaceholderSku } from "@/lib/barcode";
 import { isSkuMatch } from "@/lib/productCode";
+import { isPreloadCreate, preloadNotice, preloadedLabel, priceRequirementMessage, productFormRequirements } from "@/lib/preload";
 import { useCodeLookup } from "@/hooks/useCodeLookup";
 import { DuplicateCodeNotice } from "@/components/products/DuplicateCodeNotice";
 import { useFormDraft, draftKeyFor, clearFormDraftStorage, isEmptyDraft } from "@/hooks/useFormDraft";
@@ -197,6 +198,9 @@ interface Producto {
   // false = sin inventario en la tienda activa ("No asignado" → agregar stock).
   // Solo viene con store_id; default true para la vista global admin.
   isAssigned?: boolean;
+  /** Precargado rápido (2026-12-04): fecha y quién lo precargó; null = normal. */
+  preloadedAt?: string | null;
+  preloadedByName?: string | null;
   /** Promos NxM vigentes (embed del backend) — para el badge y filtro "Con promo". */
   promos?: { id: number; name: string; type?: string; buyN: number | null; payM: number | null; minQty?: number | null; discountPerUnit?: number | null; priceMode?: string | null; specialValue?: number | null; endsAt: string | null }[];
 }
@@ -237,6 +241,8 @@ function apiProductToProducto(p: Product): Producto {
     allowCash: p.allow_cash ?? true,
     allowCard: p.allow_card ?? true,
     isAssigned: p.is_assigned ?? true,
+    preloadedAt: p.preloaded_at ?? null,
+    preloadedByName: p.preloaded_by_name ?? null,
     promos: (p.active_promotions ?? []).map(pr => ({
       id: pr.id, name: pr.name, ...(pr.type ? { type: pr.type } : {}),
       buyN: pr.buy_n, payM: pr.pay_m,
@@ -387,7 +393,12 @@ function ProductDetailModal({
               )}
             </div>
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <DetailField label="Nombre" value={<span className="text-sm font-bold">{product.nombre}</span>} />
+              <DetailField label="Nombre" value={
+                <span className="flex flex-col items-start gap-1">
+                  <span className="text-sm font-bold">{product.nombre}</span>
+                  {product.preloadedAt && <PreloadedBadge item={{ preloaded_at: product.preloadedAt, preloaded_by_name: product.preloadedByName ?? null }} />}
+                </span>
+              } />
               <DetailField label="Código" value={<span className="text-sm font-mono">{product.sku || "—"}</span>} />
               <DetailField label="Categoría" value={<span className="text-sm">{product.categoria || "Sin categoría"}</span>} />
               <DetailField label="Proveedor" value={<span className="text-sm">{product.proveedor || "Sin proveedor"}</span>} />
@@ -574,7 +585,12 @@ function MangaDetailModal({
               )}
             </div>
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <DetailField label="Nombre" value={<span className="text-sm font-bold">{manga.name}</span>} />
+              <DetailField label="Nombre" value={
+                <span className="flex flex-col items-start gap-1">
+                  <span className="text-sm font-bold">{manga.name}</span>
+                  {manga.preloaded_at && <PreloadedBadge item={manga} />}
+                </span>
+              } />
               <DetailField label="Código" value={<span className="text-sm font-mono">{manga.code || "—"}</span>} />
               <DetailField label="Editorial" value={<span className="text-sm">{manga.editorial || "Sin editorial"}</span>} />
               <DetailField label="Género" value={<span className="text-sm">{manga.genre || "Sin género"}</span>} />
@@ -683,6 +699,7 @@ function ProductModal({
   onSave,
   onDelete,
   product,
+  isAdmin,
   canViewCost,
   canManage,
   canDelete = false,
@@ -713,7 +730,7 @@ function ProductModal({
   onOpenExisting?: (p: Product) => void;
   /** Si el código es de un TOMO, se edita en su propio modal (2026-11-23). */
   onOpenExistingManga?: (p: Product) => void;
-  /** Tomo con el código → "Cambiar existencia" (QuickStockModal). */
+  /** Tomo o producto precargado con el código → "Cambiar existencia" (QuickStockModal). */
   onOpenStock?: (p: Product) => void;
   /** Abierto encima de otro modal (alta de tomos): sube de capa. */
   stacked?: boolean;
@@ -903,18 +920,31 @@ function ProductModal({
     }).catch(() => {})
   }, [product?.id])
 
+  // Precargado rápido (2026-12-04): el admin guarda con nombre y precio o
+  // costo, sin stock; los demás roles con lo de siempre. Reglas en lib/preload.
+  const formStock = (formData.stockUbicaciones ?? []).reduce((sum, loc) => sum + (loc.quantity ?? 0), 0);
+  const requirements = productFormRequirements({
+    isAdmin,
+    isEdit: !!product,
+    name: formData.nombre,
+    price: formData.precioA,
+    cost: formData.costo,
+    locationsCount: (formData.stockUbicaciones ?? []).length,
+  });
+  const preloadHint = product ? null : preloadNotice({ isAdmin, price: formData.precioA, totalStock: formStock });
+
   const handleSave = async () => {
-    if (!formData.nombre?.trim()) {
+    if (!requirements.nameOk) {
       toast.error("El nombre del producto es requerido");
       setActiveTab("general");
       return;
     }
-    if ((formData.precioA ?? 0) <= 0) {
-      toast.error("Precio Normal es requerido");
+    if (!requirements.priceOk) {
+      toast.error(priceRequirementMessage(isAdmin));
       setActiveTab("precios");
       return;
     }
-    if (!product && (formData.stockUbicaciones ?? []).length === 0) {
+    if (!requirements.inventoryOk) {
       toast.error("Agrega al menos una ubicación de inventario");
       setActiveTab("inventario");
       return;
@@ -1010,9 +1040,9 @@ function ProductModal({
         {/* Required checklist */}
         {!product && (() => {
           const checks = [
-            { label: "Nombre", done: !!formData.nombre?.trim() },
-            { label: "Precio Normal", done: (formData.precioA ?? 0) > 0 },
-            { label: "Inventario", done: (formData.stockUbicaciones ?? []).length > 0 },
+            { label: "Nombre", done: requirements.nameOk },
+            { label: isAdmin ? "Precio o costo" : "Precio Normal", done: requirements.priceOk },
+            { label: isAdmin ? "Inventario (opcional)" : "Inventario", done: (formData.stockUbicaciones ?? []).length > 0 },
           ];
           return (
             <div className="px-6 py-2.5 flex items-center gap-5" style={{ borderBottom: PRODUCT_THEME.borderSubtle, background: PRODUCT_THEME.surfaceMuted }}>
@@ -1036,9 +1066,9 @@ function ProductModal({
         })()}
 
         {(() => {
-          const generalOk = !!formData.nombre?.trim();
-          const preciosOk = (formData.precioA ?? 0) > 0;
-          const inventarioOk = !!product || (formData.stockUbicaciones ?? []).length > 0;
+          const generalOk = requirements.nameOk;
+          const preciosOk = requirements.priceOk;
+          const inventarioOk = requirements.inventoryOk;
           const tabValid: Record<string, boolean> = { general: generalOk, precios: preciosOk, inventario: inventarioOk, promociones: true };
           return (
             <div className="flex px-6 pt-4 gap-4">
@@ -1453,9 +1483,15 @@ function ProductModal({
 
                 {/* Required warning for new product */}
                 {!product && assigned.length === 0 && locations.length > 0 && (
-                  <p className="text-[11px] px-1" style={{ color: "rgba(255,100,70,0.7)" }}>
-                    * Requerido — captura stock en al menos un almacén.
-                  </p>
+                  isAdmin ? (
+                    <p className="text-[11px] px-1" style={{ color: PRELOADED_COLOR }}>
+                      Opcional — sin stock se guarda como precargado y la tienda lo completa cuando llegue.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] px-1" style={{ color: "rgba(255,100,70,0.7)" }}>
+                      * Requerido — captura stock en al menos un almacén.
+                    </p>
+                  )
                 )}
 
                 {/* Backup del guardado anterior: regresar como estaba (una vez). */}
@@ -1606,6 +1642,17 @@ function ProductModal({
             </button>
           </div>
         ) : (
+        <>
+        {preloadHint && (
+          <div
+            className="mx-6 mb-3 flex items-center gap-2 rounded-2xl px-4 py-2.5 text-[11px] font-bold"
+            style={{ background: `${PRELOADED_COLOR}14`, border: `1px solid ${PRELOADED_COLOR}55`, color: PRELOADED_COLOR }}
+            data-testid="preload-notice"
+          >
+            <PackagePlus size={14} className="shrink-0" />
+            {preloadHint}
+          </div>
+        )}
         <div className="p-6 flex items-center justify-between gap-4" style={{ borderTop: PRODUCT_THEME.borderPanel }}>
            {canManage && product ? (
              <div className="flex items-center gap-2">
@@ -1650,7 +1697,7 @@ function ProductModal({
               Cancelar
             </button>
             {(() => {
-              const canSave = !saving && !!formData.nombre?.trim() && (formData.precioA ?? 0) > 0 && (!!product || (formData.stockUbicaciones ?? []).length > 0);
+              const canSave = !saving && requirements.canSave;
               return (
                 <button
                   onClick={() => void handleSave()}
@@ -1670,6 +1717,7 @@ function ProductModal({
             })()}
            </div>
         </div>
+        </>
         )}
       </div>
     </div>
@@ -1688,7 +1736,33 @@ const FILTER_META: Record<Exclude<ProductsCatalogFilter, null>, { label: string;
   // Sin NINGUNA categoría (Joel 2026-08-18): tras categorías múltiples el
   // equipo depura el catálogo — este chip lista lo que falta clasificar.
   no_category:  { label: "Sin categoría", color: "#38BDF8", icon: FolderX },
+  // Precargado rápido (2026-12-04): lo que el admin dio de alta con lo mínimo
+  // y la tienda aún no completa (stock y precio).
+  preloaded:    { label: "Precargados",   color: "#FB923C", icon: PackagePlus },
 };
+
+/** Color de la marca «Precargado» (chip y etiqueta del renglón). */
+const PRELOADED_COLOR = FILTER_META.preloaded.color;
+
+/** Etiqueta «Precargado · por Pier» del renglón; nada si el producto es normal. */
+function PreloadedBadge({ item, compact = false }: {
+  item: { preloaded_at?: string | null; preloaded_by_name?: string | null };
+  compact?: boolean;
+}) {
+  const label = preloadedLabel(item);
+  if (!label) return null;
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-black uppercase tracking-wide whitespace-nowrap"
+      style={{ fontSize: 9, background: `${PRELOADED_COLOR}22`, color: PRELOADED_COLOR, border: `1px solid ${PRELOADED_COLOR}55` }}
+      title={`${label}. Falta completarlo cuando llegue la mercancía.`}
+      data-testid="preloaded-badge"
+    >
+      <PackagePlus size={10} />
+      {compact ? "Precargado" : label}
+    </span>
+  );
+}
 
 function FilterDropdown({ activeFilter, onSelect, isProductos, canViewCost, counts, storeName }: {
   activeFilter: ProductsCatalogFilter;
@@ -1696,7 +1770,7 @@ function FilterDropdown({ activeFilter, onSelect, isProductos, canViewCost, coun
   isProductos: boolean;
   canViewCost: boolean;
   /** Contadores reales de stats (null = cargando). */
-  counts: { low: number | null; out: number | null; promos: number | null; noCategory: number | null };
+  counts: { low: number | null; out: number | null; promos: number | null; noCategory: number | null; preloaded: number | null };
   storeName?: string | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -1722,6 +1796,7 @@ function FilterDropdown({ activeFilter, onSelect, isProductos, canViewCost, coun
     { key: "promos", count: counts.promos, show: isProductos, title: "Productos con promoción vigente" },
     { key: "top", count: null, show: isProductos && canViewCost, title: "Top 50 más vendidos (últimos 30 días)" },
     { key: "no_category", count: counts.noCategory, show: true, title: "Sin ninguna categoría asignada (catálogo completo)" },
+    { key: "preloaded", count: counts.preloaded, show: true, title: "Dados de alta con lo mínimo: falta completarlos cuando llegue la mercancía" },
   ];
 
   const pick = (f: ProductsCatalogFilter) => { onSelect(f); setOpen(false); };
@@ -2168,7 +2243,8 @@ export function ProductsPage() {
     }
   }, []);
   const openExistingMangaStock = useCallback((p: Product) => {
-    setStockModalProduct({ id: p.id, name: p.name, kind: "manga" });
+    // También productos: un precargado ofrece "Cambiar existencia" (2026-12-04).
+    setStockModalProduct({ id: p.id, name: p.name, kind: p.product_type === "manga" ? "manga" : "product" });
   }, []);
   const openExistingProduct = useCallback((p: Product) => {
     setEditingProduct(apiProductToProducto(p));
@@ -2212,6 +2288,13 @@ export function ProductsPage() {
     if (isNew) {
       // Toast persistente mientras se crea.
       const creatingToastId = toast.loading(`Creando "${p.nombre}"…`);
+      // Precargado rápido (2026-12-04): alta del admin sin stock o sin precio.
+      // El servidor ignora la marca si quien la manda no es admin.
+      const preloaded = isPreloadCreate({
+        isAdmin,
+        price: p.precioA,
+        totalStock: p.stockUbicaciones.reduce((sum, loc) => sum + (loc.quantity ?? 0), 0),
+      });
       try {
         const created = await createProduct({
           name: p.nombre,
@@ -2223,12 +2306,14 @@ export function ProductsPage() {
           category_ids: categoryIds,
           supplier_id: supplierId,
           prices: {
-            price_1: p.precioA,
+            // Sin Precio Normal (precargado con solo costo) no viaja en 0.
+            ...(p.precioA > 0 ? { price_1: p.precioA } : {}),
             ...(p.precioB !== undefined && p.precioB > 0 ? { price_2: p.precioB } : {}),
             ...(p.precioC !== undefined && p.precioC > 0 ? { price_3: p.precioC } : {}),
             ...(p.precioD !== undefined && p.precioD > 0 ? { price_4: p.precioD } : {}),
             ...(p.precioE !== undefined && p.precioE > 0 ? { price_5: p.precioE } : {}),
           },
+          ...(preloaded ? { preloaded: true } : {}),
         });
         // El backend ya confirmó el producto: se borra su borrador YA (antes
         // de foto/inventario/promos) para que reabrir "Alta de Producto" en
@@ -2298,6 +2383,9 @@ export function ProductsPage() {
       if (stockSaves.length > 0) {
         void Promise.all(stockSaves).then(() => invalidateStockQueries(queryClient));
       }
+      // Precargado: el stock se guarda ANTES que los datos, para que el servidor
+      // vea las dos cosas (stock y precio) al decidir si quita la marca.
+      if (p.preloadedAt) await Promise.all(stockSaves);
 
       // Persist product field changes to backend
       try {
@@ -2436,6 +2524,11 @@ export function ProductsPage() {
             <div className="min-w-0">
               <p className="text-sm font-bold truncate max-w-[200px]" style={{ color: T.textPrimary }}>{info.getValue()}</p>
               <SkuLabel sku={info.row.original.sku} className="text-[10px] font-mono" style={{ color: T.textMuted }} />
+              {info.row.original.preloadedAt && (
+                <div className="mt-0.5">
+                  <PreloadedBadge item={{ preloaded_at: info.row.original.preloadedAt, preloaded_by_name: info.row.original.preloadedByName ?? null }} />
+                </div>
+              )}
               {/* Badge de promo vigente con fecha fin (QA Joel 2026-07-17) */}
               {promo && (
                 <span
@@ -2457,7 +2550,10 @@ export function ProductsPage() {
     }),
     columnHelper.accessor('precioA', {
       header: 'Precio',
-      cell: info => <span className="text-sm font-black" style={{ color: '#00CC66' }}>{fmt(info.getValue())}</span>,
+      // Sin precio (precargado con solo costo) no se pinta «$0»: no se vende.
+      cell: info => info.getValue() > 0
+        ? <span className="text-sm font-black" style={{ color: '#00CC66' }}>{fmt(info.getValue())}</span>
+        : <span className="text-[11px] font-black" style={{ color: PRELOADED_COLOR }} title="No se puede vender hasta que tenga precio">Sin precio</span>,
     }),
     // Desglose Exhibición/Bodega — solo cuando hay una tienda en scope (gerente/
     // cajero, o admin con tienda filtrada). Exhibición = vendible en Caja.
@@ -2646,6 +2742,19 @@ export function ProductsPage() {
             >
               Ver
             </button>
+            {/* Precargado: el cajero le pone existencias cuando llega (su tienda). */}
+            {p.preloadedAt && (
+              <button
+                onClick={e => { e.stopPropagation(); setStockModalProduct({ id: p.id, name: p.nombre }); }}
+                className="px-3 py-1.5 rounded-xl text-[10px] font-black transition-all flex items-center gap-1.5"
+                style={{ color: PRELOADED_COLOR, border: `1px solid ${PRELOADED_COLOR}55`, background: `${PRELOADED_COLOR}1a` }}
+                title="Ya llegó: ponle existencias en tu tienda"
+                data-testid="preloaded-stock"
+              >
+                <Warehouse size={11} />
+                Stock
+              </button>
+            )}
             {canNotify && (
               <button
                 onClick={e => { e.stopPropagation(); void handleNotify(p.id, stock, "product", p.nombre); }}
@@ -2748,6 +2857,7 @@ export function ProductsPage() {
                 )}
               </div>
               {m.code && <p className="text-[10px] font-mono mt-0.5" style={{ color: T.textMuted }}>{m.code}</p>}
+              {m.preloaded_at && <div className="mt-0.5"><PreloadedBadge item={m} /></div>}
             </div>
           </div>
         );
@@ -2863,6 +2973,18 @@ export function ProductsPage() {
             >
               Ver
             </button>
+            {m.preloaded_at && (
+              <button
+                onClick={e => { e.stopPropagation(); setStockModalProduct({ id: m.id, name: `${m.name}${m.volume_number != null ? ` Vol. ${m.volume_number}` : ""}`, kind: "manga" }); }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-black transition-all"
+                style={{ color: PRELOADED_COLOR, border: `1px solid ${PRELOADED_COLOR}55`, background: `${PRELOADED_COLOR}1a` }}
+                title="Ya llegó: ponle existencias en tu tienda"
+                data-testid="preloaded-stock"
+              >
+                <Warehouse size={11} />
+                Stock
+              </button>
+            )}
             {canNotify && (
               <button
                 onClick={e => { e.stopPropagation(); void handleNotify(m.id, stock, "manga", m.name); }}
@@ -2929,7 +3051,7 @@ export function ProductsPage() {
   );
 
   // Tabla de tomos vacía: distingue búsqueda, chip sin resultados y catálogo vacío.
-  const mangaChipLabel = (showLowStock || showOutStock || showNoCategory) && activeFilter
+  const mangaChipLabel = (showLowStock || showOutStock || showNoCategory || activeFilter === 'preloaded') && activeFilter
     ? FILTER_META[activeFilter].label
     : null;
   // Un error de red NO es "no hay tomos": con el chip «Agotados» eso le
@@ -3102,6 +3224,7 @@ export function ProductsPage() {
               out: stats?.agotados ?? null,
               promos: stats?.con_promo ?? null,
               noCategory: stats?.sin_categoria ?? null,
+              preloaded: stats?.precargados ?? null,
             }}
             storeName={selectedStoreId ? (stores.find(s => s.id === selectedStoreId)?.name ?? null) : null}
           />
@@ -3320,6 +3443,7 @@ export function ProductsPage() {
                     </div>
                     <div className="p-4 pt-3 flex flex-col gap-3">
                       <SkuLabel sku={p.sku} className="text-[10px] font-black uppercase tracking-widest mb-1" style={{ color: T.textMuted }} />
+                      {p.preloadedAt && <PreloadedBadge compact item={{ preloaded_at: p.preloadedAt, preloaded_by_name: p.preloadedByName ?? null }} />}
                       <h3 className="font-black text-base leading-snug line-clamp-2 min-h-[2.75rem]" style={{ color: T.textPrimary }}>{p.nombre}</h3>
                       <div className="flex flex-col gap-2">
                         {priceRows.map(({ level, price }) => {
@@ -3361,6 +3485,7 @@ export function ProductsPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <SkuLabel sku={p.sku} className="text-[10px] font-black uppercase tracking-widest mb-0.5" style={{ color: T.textMuted }} />
+                        {p.preloadedAt && <PreloadedBadge compact item={{ preloaded_at: p.preloadedAt, preloaded_by_name: p.preloadedByName ?? null }} />}
                         <h3 className="font-black text-base leading-snug line-clamp-3" style={{ color: T.textPrimary }}>{p.nombre}</h3>
                       </div>
                       <div className="flex flex-col items-end gap-0.5 shrink-0">

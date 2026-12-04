@@ -91,6 +91,9 @@ class DepurarTomosCommand extends Command
             })
             // Paquetes (2026-10-08): fuera del universo — nunca se borran ni se re-tipan.
             ->where('products.product_type', '<>', 'bundle')
+            // Precargados (2026-12-04): tomos dados de alta sin stock a propósito;
+            // fuera del universo hasta que la tienda los complete.
+            ->whereNull('products.preloaded_at')
             ->selectRaw("id, name, product_type, category_id, active, {$stockSql} as stock")
             ->get();
         // Etiqueta de reporte: sus categorías librería (todas) o "(sin categoría)".
@@ -241,7 +244,9 @@ class DepurarTomosCommand extends Command
 
         // ── Verificación ─────────────────────────────────────────────────────
         $this->info('── Verificación ──');
+        // Los precargados quedaron fuera del universo: no cuentan como pendiente.
         $mangasNoTomo = $db->table('products')->where('product_type', 'manga')
+            ->whereNull('preloaded_at')
             ->whereRaw("LOWER(TRIM(name)) NOT LIKE 'tomo%'")->count();
         $borrarRestantes = $aBorrar !== []
             ? $db->table('products')->whereIn('id', array_slice($aBorrar, 0, 1000))->count()

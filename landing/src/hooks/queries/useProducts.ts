@@ -23,8 +23,9 @@ const TOP_SELLERS_PAGE = 50
 /**
  * Chip de filtro activo en la página Productos — uno a la vez.
  * `no_category` (2026-08-18): sin NINGUNA categoría (pivote vacío).
+ * `preloaded` (2026-12-04): precargados por el admin, sin completar.
  */
-export type ProductsCatalogFilter = 'low_stock' | 'out_of_stock' | 'promos' | 'top' | 'no_category' | null
+export type ProductsCatalogFilter = 'low_stock' | 'out_of_stock' | 'promos' | 'top' | 'no_category' | 'preloaded' | null
 
 /**
  * Orden de la lista — independiente del chip de filtro (2026-10-10). "Más
@@ -96,6 +97,7 @@ export function buildProductsListParams(
     ...(input.filter === 'out_of_stock' ? { out_of_stock: true } : {}),
     ...(input.filter === 'promos' ? { has_promo: true } : {}),
     ...(input.filter === 'no_category' ? { no_category: true } : {}),
+    ...(input.filter === 'preloaded' ? { preloaded: true } : {}),
     // "Más vendidos" = top 50 fijo (ordenado por ventas de 30 días): pisa la
     // paginación y cualquier `sortBy` elegido — una sola página de 50.
     ...(isTop

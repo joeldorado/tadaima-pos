@@ -50,6 +50,8 @@ export interface GetProductsParams {
   has_promo?: boolean
   /** Sin NINGUNA categoría (pivote de categorías múltiples vacío) — chip "Sin categoría". */
   no_category?: boolean
+  /** Precargados por el admin que la tienda aún no completa — chip "Precargados". */
+  preloaded?: boolean
   /**
    * Respuesta { items, pagination } con el TOTAL real del catálogo — para
    * paginación server-side. Opt-in: sin el flag el backend sigue devolviendo
@@ -72,6 +74,8 @@ export interface ProductStats {
   por_agotarse: number
   /** Sin NINGUNA categoría (pivote vacío). Opcional: tolera API vieja cacheada. */
   sin_categoria?: number
+  /** Precargados sin completar (2026-12-04). Opcional: tolera API vieja cacheada. */
+  precargados?: number
   /** Umbral usado para por_agotarse (default 10). */
   threshold: number
   con_promo: number

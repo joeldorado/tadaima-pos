@@ -101,6 +101,20 @@ class DepurarTomosTest extends TestCase
         ], $extra));
     }
 
+    public function test_un_tomo_precargado_sin_stock_no_se_borra_ni_se_retipa(): void
+    {
+        // Precargado rápido (2026-12-04): el alta web guarda la serie como nombre
+        // («Chainsaw Man», no «Tomo 18…») y sin stock. Sin la marca se borraría.
+        $precargado = $this->make('Chainsaw Man', $this->catManga, Product::TYPE_MANGA);
+        $precargado->forceFill(['preloaded_at' => now(), 'preloaded_by' => $this->admin->id])->save();
+        $basura = $this->make('Art book Zelda', $this->catManga, Product::TYPE_MANGA);
+
+        $this->runDepurar()->assertExitCode(0);
+
+        $this->assertSame('manga', $precargado->fresh()?->product_type);
+        $this->assertNull(Product::find($basura->id));
+    }
+
     public function test_solo_tomos_quedan_en_manga_resto_a_producto_o_borrado(): void
     {
         $tomo = $this->make('Tomo 1 Naruto', $this->catManga, Product::TYPE_MANGA);           // se queda manga

@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\SystemLog;
+use App\Support\PreloadedProduct;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -75,6 +76,13 @@ class StockAdjustmentService
                     'delta'        => $delta,
                 ],
             );
+
+            // Precargado (2026-12-04): al recibir stock (y ya con precio) deja
+            // de estar marcado. El producto ya viene cargado arriba: solo viaja
+            // a la base cuando está marcado.
+            if ($newQty > 0 && $inventory->product?->preloaded_at !== null) {
+                PreloadedProduct::settle($productId, $productName);
+            }
 
             return ['inventory' => $inventory, 'old' => $oldQty, 'delta' => $delta];
         });

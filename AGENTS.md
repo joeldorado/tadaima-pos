@@ -8,7 +8,7 @@
 > Detalle adicional: [`CLAUDE.md`](CLAUDE.md) (comandos y arquitectura del frontend) y
 > [`backend/AGENTS.md`](backend/AGENTS.md) (API, ADRs y referencia de endpoints).
 >
-> Última revisión: 2026-12-03.
+> Última revisión: 2026-12-04.
 
 ---
 
@@ -285,6 +285,40 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     sigue aceptando los mismos tipos que antes (`ALL_TYPES`, sin los de apartado).
   - Recibir mercancía se sigue capturando como `ajuste` absoluto: en el Historial una entrada de mercancía y
     una corrección se ven igual. Un botón «Entrada» aparte es idea pendiente (decisión de Joel).
+
+### Precargados (2026-12-04, pedido de Pier)
+- **Qué es:** el admin da de alta un producto o tomo con lo mínimo, sin stock, y la tienda lo completa
+  cuando llega la mercancía. Queda marcado «Precargado · por Pier» (`products.preloaded_at` /
+  `preloaded_by`).
+- **Solo el admin precarga (decisión de Joel).** Para él el alta de producto pide nombre y Precio Normal
+  **o** costo, sin ninguna ubicación; el alta de tomos acepta tomos en 0 y antes pide confirmar (el
+  precio del tomo sigue obligatorio: de ahí sale su costo). Gerente y cajero dan de alta como siempre
+  (precio y stock; el candado de tomos del 2026-06-11 sigue para ellos). Reglas de los formularios en
+  `landing/src/lib/preload.ts`.
+- **La marca:** `POST /products` y `POST /mangas` aceptan `preloaded: true`; solo cuenta si quien lo
+  manda es admin (`App\Support\PreloadedProduct::requested`), de otro rol se ignora. La web la manda
+  cuando el alta del admin queda sin stock o sin precio. No está en `$fillable`: se escribe solo desde
+  `PreloadedProduct`. La app móvil no la manda y sigue igual.
+- **Se quita sola** cuando el producto tiene stock > 0 en algún almacén **y** Precio Normal > 0
+  (`PreloadedProduct::settle`, un UPDATE condicionado; deja log `product.preload_completed`). Lo llaman
+  `StockAdjustmentService::setAbsolute`, `POST /inventory/movements` y el `update` de producto y de
+  tomo, y solo si el producto está marcado (sin viaje extra a la base en lo demás). Quien agregue otra
+  forma de meter stock o precio a un producto debe llamarlo.
+- **Sin precio no se vende.** Caja no agrega un producto sin ningún precio (`hasSalePrice`) y
+  `CheckoutService` rechaza la línea en $0 de un producto sin precios en el catálogo, salvo regalo o
+  dañado con precio manual. Antes esa línea pasaba sin validar.
+- **Dónde se ven:** chip «Precargados» en Productos y Tomos (`?preloaded=1`, contador `precargados` de
+  `/products/stats`), etiqueta en renglones, tarjetas y detalle, y en Existencias por Tienda. En Caja no
+  salen en la lista mientras estén en 0 (la lista solo trae lo que tiene stock en Exhibición); el
+  buscador y el lector sí los encuentran («Agotado» o «No asignado · Agregar stock»).
+- **Quién completa:** el cajero ve «Stock» en los renglones precargados y «Cambiar existencia» en el
+  letrero de código repetido, que para un precargado dice «ya está precargado: complétalo»
+  (`lib/duplicateCodeActions.ts`); solo su tienda. Precio y código siguen siendo de gerente y admin. El
+  letrero solo sale con el código real (un SKU temporal `PEND-…` no se consulta): conviene precargar con
+  el código de barras cuando se conoce.
+- `tadaima:purge-no-stock` y `tadaima:depurar-tomos` saltan los precargados.
+- Pendiente: la app móvil no muestra la etiqueta; editar un producto sigue creando filas en 0 en todos
+  los almacenes que ve quien edita (deja de ser «No asignado»).
 
 ### Paquetes (2026-10-07)
 - Un **paquete** es un producto (`products.product_type='bundle'`) hecho de 2+ productos con

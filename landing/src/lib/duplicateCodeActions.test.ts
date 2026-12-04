@@ -54,6 +54,32 @@ describe("duplicateNoticeActions", () => {
   });
 });
 
+describe("precargados (2026-12-04)", () => {
+  const productoPre = { ...producto, preloaded_at: "2026-12-04T10:00:00Z" };
+  const tomoPre = { ...tomo, preloaded_at: "2026-12-04T10:00:00Z" };
+
+  it("el título dice que ya está precargado", () => {
+    expect(duplicateNoticeTitle(productoPre, "abc-123", "create")).toBe("Este producto ya está precargado: complétalo");
+    expect(duplicateNoticeTitle(tomoPre, "9786071234567", "create")).toBe("Este tomo ya está precargado: complétalo");
+    expect(duplicateNoticeTitle(productoPre, "x", "edit")).toBe("Otro producto ya usa este código");
+  });
+  it("el cajero recibe solo cambiar existencia", () => {
+    expect(duplicateNoticeActions(productoPre, { mode: "create", canEdit: false, handlers: ALL })).toEqual(["stock-product"]);
+    expect(duplicateNoticeActions(tomoPre, { mode: "create", canEdit: false, handlers: ALL })).toEqual(["stock-manga"]);
+  });
+  it("el cajero no recibe nada si no hay handler de existencia o si no está precargado", () => {
+    expect(duplicateNoticeActions(productoPre, { mode: "create", canEdit: false, handlers: { ...ALL, stock: false } })).toEqual([]);
+    expect(duplicateNoticeActions(producto, { mode: "create", canEdit: false, handlers: ALL })).toEqual([]);
+  });
+  it("a un precargado no se le manda con el gerente", () => {
+    expect(showAskManagerHint(productoPre, "abc-123", { mode: "create", canEdit: false })).toBe(false);
+  });
+  it("gerente y admin reciben editar y cambiar existencia", () => {
+    expect(duplicateNoticeActions(productoPre, { mode: "create", canEdit: true, handlers: ALL })).toEqual(["edit-product", "stock-product"]);
+    expect(duplicateNoticeActions(tomoPre, { mode: "create", canEdit: true, handlers: ALL })).toEqual(["edit-manga", "stock-manga"]);
+  });
+});
+
 describe("showAskManagerHint", () => {
   it("cajero en alta con SKU tomado", () => {
     expect(showAskManagerHint(producto, "abc-123", { mode: "create", canEdit: false })).toBe(true);

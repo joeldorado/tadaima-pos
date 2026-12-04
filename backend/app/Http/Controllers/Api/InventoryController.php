@@ -13,6 +13,7 @@ use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Services\StockAdjustmentService;
+use App\Support\PreloadedProduct;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -129,6 +130,8 @@ class InventoryController extends Controller
                 'name'  => $product->name,
                 'sku'   => $product->sku,
                 'image' => $product->images->first()?->url ?? null,
+                // Precargado rápido (2026-12-04): falta que la tienda lo complete.
+                'preloaded' => $product->preloaded_at !== null,
                 'stock' => array_values($byStore),
             ];
         });
@@ -322,6 +325,11 @@ class InventoryController extends Controller
 
         } catch (\DomainException $e) {
             return $this->error($e->getMessage(), 422);
+        }
+
+        // Precargado (2026-12-04): una entrada de mercancía también lo completa.
+        if ($movement->product?->preloaded_at !== null) {
+            PreloadedProduct::settle((int) $movement->product_id, $movement->product->name);
         }
 
         return $this->success(

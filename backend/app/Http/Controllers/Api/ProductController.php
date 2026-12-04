@@ -15,6 +15,7 @@ use App\Models\Store;
 use App\Models\SystemLog;
 use App\Services\ProductDeletionService;
 use App\Support\BundleCost;
+use App\Support\PreloadedProduct;
 use App\Support\ProductAuditSnapshot;
 use App\Support\StockSql;
 use Illuminate\Http\JsonResponse;
@@ -68,7 +69,7 @@ class ProductController extends Controller
         // normal expone categories[{id,name}].
         $relations = $light
             ? ['price', 'images', 'paymentMethod', 'mangaDetails', 'categories:product_categories.id']
-            : ['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod'];
+            : ['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'preloadedBy:id,name'];
         if ($needsMangaDetails && ! $light) {
             $relations[] = 'mangaDetails';
         }
@@ -124,6 +125,12 @@ class ProductController extends Controller
 
         if ($request->boolean('active')) {
             $query->active();
+        }
+
+        // Chip «Precargados» (2026-12-04): los que el admin dio de alta con lo
+        // mínimo y la tienda aún no completa. La marca es global (no por tienda).
+        if ($request->boolean('preloaded')) {
+            $query->whereNotNull('products.preloaded_at');
         }
 
         // Filtros de la página Productos (2026-08-04): con ~14k productos tras
@@ -371,6 +378,7 @@ class ProductController extends Controller
                  SUM(CASE WHEN COALESCE(inv.qty, 0) = 0 THEN 1 ELSE 0 END) as agotados,
                  SUM(CASE WHEN COALESCE(inv.qty, 0) > 0 AND COALESCE(inv.qty, 0) <= ? THEN 1 ELSE 0 END) as por_agotarse,
                  SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM product_category_assignments pca WHERE pca.product_id = p.id) THEN 1 ELSE 0 END) as sin_categoria,
+                 SUM(CASE WHEN p.preloaded_at IS NOT NULL THEN 1 ELSE 0 END) as precargados,
                  SUM(CASE WHEN p.cost > 0 THEN p.cost * COALESCE(inv.qty, 0) ELSE 0 END) as valor_invertido',
                 [Product::TYPE_MANGA, Product::TYPE_BUNDLE, $threshold]
             )
@@ -390,6 +398,8 @@ class ProductController extends Controller
             'agotados' => (int) $row->agotados,
             'por_agotarse' => (int) $row->por_agotarse,
             'sin_categoria' => (int) $row->sin_categoria,
+            // Precargado rápido (2026-12-04): misma definición que ?preloaded=1.
+            'precargados' => (int) $row->precargados,
             'threshold' => $threshold,
             'con_promo' => $conPromo,
             'store_id' => $storeId,
@@ -440,7 +450,7 @@ class ProductController extends Controller
             ->where(fn ($q) => $q->whereRaw('LOWER(sku) = ?', [$code])
                 ->orWhereRaw('LOWER(barcode) = ?', [$code]))
             ->when($excludeId, fn ($q) => $q->where('id', '!=', $excludeId))
-            ->with(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'activePromotions'])
+            ->with(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'activePromotions', 'preloadedBy:id,name'])
             ->withSum('inventory', 'quantity')
             ->orderByRaw('CASE WHEN LOWER(sku) = ? THEN 0 ELSE 1 END', [$code])
             ->orderBy('id')
@@ -507,7 +517,7 @@ class ProductController extends Controller
      */
     public function show(Product $product): JsonResponse
     {
-        $product->load(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'activePromotions'])
+        $product->load(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'activePromotions', 'preloadedBy:id,name'])
                 ->loadSum('inventory', 'quantity');
 
         return $this->success(new ProductResource($product));
@@ -563,10 +573,15 @@ class ProductController extends Controller
             $this->syncPaymentMethod($product, $request);
             $this->syncMangaDetails($product, $request);
 
+            // Precargado rápido (2026-12-04): solo admin; de otro rol se ignora.
+            if (PreloadedProduct::requested($request)) {
+                PreloadedProduct::mark($product, $request->user());
+            }
+
             return $product;
         });
 
-        $product->load(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'mangaDetails', 'activePromotions'])
+        $product->load(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'mangaDetails', 'activePromotions', 'preloadedBy:id,name'])
                 ->loadSum('inventory', 'quantity');
 
         SystemLog::write(
@@ -579,7 +594,7 @@ class ProductController extends Controller
                 'name'        => $product->name,
                 'category_id' => $product->category_id,
                 'cost'        => $product->cost,
-            ],
+            ] + ($product->preloaded_at !== null ? ['preloaded' => true] : []),
         );
 
         return $this->success(new ProductResource($product), 'Producto creado', 201);
@@ -631,7 +646,13 @@ class ProductController extends Controller
             return $bundlesCost;
         });
 
-        $product->load(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'mangaDetails'])
+        // Precargado (2026-12-04): si con esta edición ya tiene precio y stock,
+        // la marca se quita sola. Solo viaja a la base si está marcado.
+        if ($product->preloaded_at !== null && PreloadedProduct::settle($product->id, $product->name)) {
+            $product->forceFill(['preloaded_at' => null, 'preloaded_by' => null])->syncOriginal();
+        }
+
+        $product->load(['category', 'categories:product_categories.id,name', 'supplier', 'price', 'images', 'paymentMethod', 'mangaDetails', 'preloadedBy:id,name'])
                 ->loadSum('inventory', 'quantity');
 
         // Diff: solo campos que cambiaron, con {old, new}. Desde 2026-10-29

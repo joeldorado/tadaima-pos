@@ -34,6 +34,8 @@ export interface ProductStockItem {
   name: string
   sku: string | null
   image: string | null
+  /** Precargado rápido (2026-12-04): el admin lo dio de alta y falta completarlo. */
+  preloaded?: boolean
   stock: ProductStockStore[]
 }
 

@@ -80,6 +80,9 @@ class PurgeNoStockProductsCommand extends Command
         $stockSql = 'COALESCE((SELECT SUM(i.quantity) FROM inventory i WHERE i.product_id = products.id), 0)';
         $query = $db->table('products')
             ->whereNotIn('product_type', ['manga', 'bundle']) // paquetes sin armar tienen stock 0: no son basura
+            // Precargados (2026-12-04): el admin los dio de alta sin stock a propósito;
+            // la tienda los completa cuando llega la mercancía. No son basura.
+            ->whereNull('preloaded_at')
             ->whereRaw("{$stockSql} <= 0")
             // Un componente de paquete puede quedar en 0 porque sus piezas están
             // armadas: no es basura y además la FK (restrict) abortaría la purga.
