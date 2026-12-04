@@ -1,0 +1,158 @@
+/**
+ * Stock en vivo (Supabase Realtime, 2026-12-03): aplica al caché los avisos de
+ * stock que manda la base (trigger en `inventory`, ver backend
+ * `App\Support\Realtime\StockBroadcastSql`).
+ *
+ * El aviso trae el total ABSOLUTO de Exhibición y Bodega del producto en la
+ * tienda, así que aquí se asigna (no se resta): repetir o reordenar avisos no
+ * descuadra nada. No se vuelve a consultar al servidor: N cajas × N ventas
+ * pegarían contra el pool de conexiones (AGENTS.md, regla 13).
+ */
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/queryKeys";
+
+export interface StockEvent {
+  product_id: number;
+  store_id: number;
+  exhibicion: number;
+  bodega: number;
+}
+
+/** Valida el mensaje que llega por el socket (dato externo: no se confía). */
+export function parseStockEvent(payload: unknown): StockEvent | null {
+  if (!payload || typeof payload !== "object") return null;
+  const raw = payload as Record<string, unknown>;
+  const event = {
+    product_id: Number(raw.product_id),
+    store_id: Number(raw.store_id),
+    exhibicion: Number(raw.exhibicion),
+    bodega: Number(raw.bodega ?? 0),
+  };
+  const valid =
+    Number.isInteger(event.product_id) && event.product_id > 0 &&
+    Number.isInteger(event.store_id) && event.store_id > 0 &&
+    Number.isFinite(event.exhibicion) && Number.isFinite(event.bodega);
+  return valid ? event : null;
+}
+
+/** Deja el último aviso de cada producto de la tienda (los de otra tienda se descartan). */
+export function latestByProduct(events: readonly StockEvent[], storeId: number): Map<number, StockEvent> {
+  const latest = new Map<number, StockEvent>();
+  for (const event of events) {
+    if (event.store_id === storeId) latest.set(event.product_id, event);
+  }
+  return latest;
+}
+
+/** ¿La llave de la consulta es de esta tienda? (`storeId` suelto o `{ store_id }`). */
+export function keyIsForStore(key: QueryKey, storeId: number): boolean {
+  return key.some(part => {
+    if (typeof part === "number") return part === storeId;
+    if (part && typeof part === "object" && "store_id" in part) {
+      return Number((part as { store_id?: unknown }).store_id) === storeId;
+    }
+    return false;
+  });
+}
+
+export interface ApplyStockResult {
+  /** Productos del aviso que SÍ estaban en la lista vendible de Caja. */
+  inCajaList: Set<number>;
+  /** Consultas parchadas. */
+  patched: number;
+}
+
+/**
+ * Parcha las consultas LIGERAS de productos de la tienda (lista de Caja,
+ * búsqueda, carrito, paquetes) con el stock del aviso. Las demás consultas de
+ * existencias (Productos, Tomos, Existencias) solo se marcan como viejas: se
+ * vuelven a pedir cuando el usuario entra a esa pantalla, no ahora.
+ */
+export function applyStockEvents(
+  queryClient: QueryClient,
+  storeId: number,
+  events: readonly StockEvent[],
+): ApplyStockResult {
+  const latest = latestByProduct(events, storeId);
+  const inCajaList = new Set<number>();
+  if (latest.size === 0) return { inCajaList, patched: 0 };
+
+  let patched = 0;
+  const cache = queryClient.getQueryCache();
+  for (const query of cache.findAll({ queryKey: queryKeys.products.all })) {
+    const key = query.queryKey;
+    if (key[1] !== "light" || !keyIsForStore(key, storeId)) continue;
+    const cached = query.state.data;
+    if (!cached) continue;
+    const found = key[2] === "top" ? inCajaList : undefined;
+    const next = assignDeep(cached, latest, found);
+    if (next !== cached) {
+      queryClient.setQueryData(key, next);
+      patched++;
+    }
+  }
+
+  void queryClient.invalidateQueries({
+    refetchType: "none",
+    predicate: query => {
+      const key = query.queryKey;
+      if (query.state.isInvalidated) return false;
+      if (key[0] === "products") return !(key[1] === "light" && keyIsForStore(key, storeId));
+      return key[0] === "mangas" || key[0] === "inventory";
+    },
+  });
+
+  return { inCajaList, patched };
+}
+
+/** Contenedores que vale la pena recorrer dentro de los caches de productos. */
+const WALK_KEYS = ["data", "pages", "items"] as const;
+
+function assignDeep(value: unknown, latest: ReadonlyMap<number, StockEvent>, found?: Set<number>): unknown {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map(item => {
+      const result = assignDeep(item, latest, found);
+      if (result !== item) changed = true;
+      return result;
+    });
+    return changed ? next : value;
+  }
+  if (!value || typeof value !== "object") return value;
+
+  const obj = value as Record<string, unknown>;
+  let result = obj;
+
+  const event = typeof obj.id === "number" ? latest.get(obj.id) : undefined;
+  if (event && typeof obj.stock_total === "number") {
+    found?.add(event.product_id);
+    const bodegaChanged = typeof obj.stock_bodega === "number" && obj.stock_bodega !== event.bodega;
+    if (obj.stock_total !== event.exhibicion || bodegaChanged) {
+      result = { ...obj, stock_total: event.exhibicion };
+      if (typeof obj.stock_bodega === "number") result.stock_bodega = event.bodega;
+    }
+  }
+
+  for (const walkKey of WALK_KEYS) {
+    const child = obj[walkKey];
+    if (child && typeof child === "object") {
+      const next = assignDeep(child, latest, found);
+      if (next !== child) {
+        if (result === obj) result = { ...obj };
+        result[walkKey] = next;
+      }
+    }
+  }
+  return result;
+}
+
+/** Productos que volvieron a tener stock y NO estaban en la lista de Caja (hay que pedirla). */
+export function restockedOutsideList(
+  events: readonly StockEvent[],
+  storeId: number,
+  inCajaList: ReadonlySet<number>,
+): number[] {
+  return [...latestByProduct(events, storeId).values()]
+    .filter(event => event.exhibicion > 0 && !inCajaList.has(event.product_id))
+    .map(event => event.product_id);
+}

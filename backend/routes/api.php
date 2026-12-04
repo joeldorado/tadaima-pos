@@ -279,6 +279,9 @@ Route::middleware([ApiBurstGuard::class, 'auth:sanctum', ThrottleApi::class . ':
     Route::post('external/customer',    [ExternalCardController::class, 'register']);
 
     // ── Notifications ─────────────────────────────────────────────────────────
+    // Stock en vivo (Supabase Realtime, 2026-12-03): credenciales del canal de su tienda.
+    Route::get('realtime/token', [\App\Http\Controllers\Api\RealtimeController::class, 'token']);
+
     Route::get('notifications',                    [NotificationsController::class, 'index']);
     Route::post('notifications/stock-alert',       [NotificationsController::class, 'storeStockAlert']);
     Route::post('notifications/presale-assign-alert', [NotificationsController::class, 'storePreSaleAssignAlert']);

@@ -382,6 +382,12 @@ permitido); `/products` no crea ni re-tipa paquetes; `PurgeNoStockProductsComman
 | GET | `/external/card/{code}` | Lookup de socio Tadaima por código (Supabase, solo lectura) |
 | GET | `/external/customers` · POST `/external/customer` | Buscar / registrar socio |
 
+### Stock en vivo (`RealtimeController`) — 2026-12-03
+
+| Método | Path | Notas |
+|---|---|---|
+| GET | `/realtime/token` | Credenciales para escuchar el canal privado de stock de la tienda en Supabase Realtime (web y app). `{ enabled: false }` si falta configuración o el usuario no tiene tienda. Si no: `{ enabled, url, apikey, token, expires_at, stock_topic_prefix: "stock:store:", stock_event: "stock", store_id }` (`store_id` null = admin, cualquier tienda). El `token` es un JWT HS256 de 1 h (`App\Support\Realtime\RealtimeToken`) con claims `store_id` y `pos_admin`; ignora cualquier `store_id` del request. No consulta la base. Mensaje del canal: `{ product_id, store_id, exhibicion, bodega }` (totales absolutos del producto en la tienda), lo manda el trigger de `inventory` (`StockBroadcastSql`). Ver `../AGENTS.md` §5 Frontend |
+
 ### Notificaciones (`NotificationsController`)
 
 | Método | Path | Notas |

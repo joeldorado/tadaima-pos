@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { NotificationBadge } from "@/components/notifications/NotificationBadge";
 import { RefreshDataButton } from "@/components/layout/RefreshDataButton";
+import { LiveStockBadge } from "@/components/layout/LiveStockBadge";
+import { useStockRealtime } from "@/hooks/useStockRealtime";
 import { UserAvatar } from "@/components/UserAvatar";
 import { ChangePasswordModal } from "@/components/ChangePasswordModal";
 // ADR-014: ExpiringDraftsModal desactivado — el carrito vive client-side, no
@@ -281,6 +283,8 @@ function LayoutInner() {
   // de la misma tienda en pantalla (QA multi-ventana) permite confirmar de un
   // vistazo que ambos están en la MISMA tienda (Joel 2026-06-11).
   const { activeStore } = useActiveStore();
+  // Stock en vivo (Supabase Realtime): vive aquí para cubrir todas las pantallas.
+  const stockLiveStatus = useStockRealtime();
   const storeInitials = (activeStore?.name ?? "")
     .split(/[\s\-_·]+/)
     .filter(Boolean)
@@ -590,6 +594,7 @@ function LayoutInner() {
         <div className={railCollapsed ? "mb-2" : "w-full mb-2"}>
           <RefreshDataButton variant={railCollapsed ? "rail" : "wide"} />
         </div>
+        <LiveStockBadge status={stockLiveStatus} compact={railCollapsed} />
 
         {/* Notifications */}
         <NotificationBadge />
