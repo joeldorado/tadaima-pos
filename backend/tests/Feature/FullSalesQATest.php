@@ -481,6 +481,42 @@ class FullSalesQATest extends TestCase
         $this->assertEquals(2, (float) Inventory::where('product_id', $product->id)->value('quantity'));
     }
 
+    public function test_I3b_mismo_producto_en_dos_lineas_no_deja_stock_negativo(): void
+    {
+        $cajero  = $this->makeUser('caj8b@qa.com', 'Caja', 'cajero');
+        $session = $this->openCash($cajero);
+        $product = $this->makeProduct(cost: 10, price1: 100, qty: 1);
+
+        // Queda 1 pieza y el carrito trae el producto en dos líneas de 1.
+        $res = $this->checkout($cajero, $session, [
+            'items'    => [
+                ['product_id' => $product->id, 'quantity' => 1, 'price' => 100],
+                ['product_id' => $product->id, 'quantity' => 1, 'price' => 100],
+            ],
+            'payments' => [['payment_method_id' => $this->cash->id, 'amount' => 200]],
+        ])->assertStatus(422);
+
+        $this->assertStringContainsString('Disponible: 1, solicitado: 2', (string) $res->json('error'));
+        $this->assertEquals(1, (float) Inventory::where('product_id', $product->id)->value('quantity'));
+    }
+
+    public function test_I3c_mismo_producto_en_dos_lineas_con_stock_suficiente_se_vende(): void
+    {
+        $cajero  = $this->makeUser('caj8c@qa.com', 'Caja', 'cajero');
+        $session = $this->openCash($cajero);
+        $product = $this->makeProduct(cost: 10, price1: 100, qty: 2);
+
+        $this->checkout($cajero, $session, [
+            'items'    => [
+                ['product_id' => $product->id, 'quantity' => 1, 'price' => 100],
+                ['product_id' => $product->id, 'quantity' => 1, 'price' => 100],
+            ],
+            'payments' => [['payment_method_id' => $this->cash->id, 'amount' => 200]],
+        ])->assertStatus(201);
+
+        $this->assertEquals(0, (float) Inventory::where('product_id', $product->id)->value('quantity'));
+    }
+
     public function test_I4_price_levels_b_and_c_use_client_price(): void
     {
         // El precio de cada nivel del catálogo (price_2/price_3) es válido y se

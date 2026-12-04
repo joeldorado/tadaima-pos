@@ -12,6 +12,7 @@ import {
 } from "@tadaima/api";
 import type { InventoryItem, Transfer, Warehouse } from "@tadaima/api";
 import { useQueryClient } from "@tanstack/react-query";
+import { invalidateStockQueries } from "@/lib/stockCaches";
 import { useTransfersQuery } from "@/hooks/queries/useTransfers";
 import { useWarehousesQuery } from "@/hooks/queries/useWarehouses";
 import { queryKeys } from "@/lib/queryKeys";
@@ -138,7 +139,11 @@ export function TransfersPage() {
   const transfers: Transfer[] = transfersQuery.data?.data ?? [];
   const warehouses: Warehouse[] = warehousesQuery.data ?? [];
   const loading = transfersQuery.isPending || warehousesQuery.isPending;
-  const invalidateTransfers = () => queryClient.invalidateQueries({ queryKey: queryKeys.transfers.all });
+  // Un traslado mueve stock: Caja y Productos de esta PC también se refrescan.
+  const invalidateTransfers = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.transfers.all }),
+    invalidateStockQueries(queryClient),
+  ]);
   const [isModalOpen, setIsModalOpen]   = useState(false);
   // Popup de detalle (productos y cantidades) de un traslado de la lista.
   const [detailId, setDetailId]         = useState<number | null>(null);
