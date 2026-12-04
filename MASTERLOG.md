@@ -4,6 +4,20 @@
 
 ---
 
+### Sesión 2026-12-03 — Caja: un producto agotado en otra caja ya no sale con stock (PR #130) — rev tadaima-00181-qib
+
+**Origen:** Macro y Centro: cuando un producto se termina, les sigue apareciendo en Caja.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00179-ney`. **Sin migración.**
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00179-ney=100 --project tadaimapos --region us-east1`
+
+- **Causa:** no era el servidor (no cachea y rechaza la venta sin stock). Caja guarda una lista local de lo vendible que solo se refrescaba por acciones de esa misma PC; al buscar o escanear ganaba ese dato viejo sobre el resultado fresco, y el cajero se enteraba hasta cobrar.
+- **Front (Fase 0, sin Realtime):** gana el stock de la consulta más reciente entre lista, búsqueda y carrito (`landing/src/lib/cajaStock.ts`, con tests); las líneas del carrito se ponen al día y avisan si ya no alcanza; etiqueta «Agotado» en el buscador; Traslados, ajuste de inventario en Administración y editar stock en Productos refrescan existencias (`lib/stockCaches.ts`); la lista de Caja se vuelve a pedir al reconectar.
+- **Backend:** `CheckoutService::reserveStock` valida el stock por producto y no por línea (el mismo producto en dos líneas podía dejar −1); `SaleCancellationService::restoreInventory` suma con `increment` (antes leer-sumar-guardar).
+- **Validación:** phpunit 1093 ✓; ventas y cancelaciones en Postgres 17 local ✓; vitest 1096 ✓; type-check sin errores nuevos. Caja local: producto cargado con 3, puesto en 0 por fuera, al buscarlo sale «Agotado · Exhibición: 0». Candidato y dominio: `/`, `/login`, `/tadaimaus/` 200, API 401 sin token, «Nothing to migrate».
+- **Pendientes:** prueba en tienda con dos cajas; el aviso del carrito y el lector solo están cubiertos por tests. Sigue Supabase Realtime (trigger en `inventory` + canales privados por tienda) para que el stock se actualice solo; requiere OK de Joel y respaldo. `per_page: 0` forzado en `getProductsLight` queda anotado, sin tocar.
+- **En prod 2026-12-03 (Tijuana).**
+
 ### Sesión 2026-11-30 — Paquetes de tomos aparte (PAQT-0001) que salen en Manga Nacional (PR #128) — rev tadaima-00179-ney
 
 **Origen:** pedido de la tienda: armar paquetes de tomos por aparte para no revolverlos con los de productos, con su propio SKU y que en el reporte salgan con su nombre y SKU.
