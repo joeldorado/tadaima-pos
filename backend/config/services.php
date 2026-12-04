@@ -40,6 +40,15 @@ return [
         'service_key' => env('TADAIMA_SUPABASE_SERVICE_KEY'),
     ],
 
+    // Stock en vivo (Supabase Realtime del proyecto del POS, 2026-12-03).
+    // `jwt_secret` firma el token de los canales privados: SOLO en Secret Manager.
+    // Sin estas tres variables el endpoint /realtime/token responde enabled=false.
+    'supabase_realtime' => [
+        'url'             => env('SUPABASE_REALTIME_URL'),
+        'publishable_key' => env('SUPABASE_REALTIME_KEY'),
+        'jwt_secret'      => env('SUPABASE_REALTIME_JWT_SECRET'),
+    ],
+
     // Impresión silenciosa (QZ Tray): PEM en base64 UNA línea. La privada firma
     // los requests de impresión; el certificado se instala en cada caja.
     'qz' => [

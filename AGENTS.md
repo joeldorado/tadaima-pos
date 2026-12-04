@@ -543,7 +543,30 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   cuando vende. `lib/cajaStock.ts` arma el stock con la de `dataUpdatedAt` mayor y pone al día las líneas del
   carrito (aviso si ya no alcanza). No vuelvas a dejar que la lista mande sobre la búsqueda. Todo cambio de stock
   hecho desde una pantalla llama `invalidateStockQueries` (`lib/stockCaches.ts`). El servidor valida el stock por
-  PRODUCTO, no por línea (`CheckoutService::reserveStock`). Pendiente: Supabase Realtime para que se actualice solo.
+  PRODUCTO, no por línea (`CheckoutService::reserveStock`).
+- **Stock en vivo (Supabase Realtime, 2026-12-03, pedido de Joel: «sin recargas»).** Es la única excepción a
+  «Sin auto-recarga», y no consulta al servidor: aplica avisos.
+  - **Base:** un trigger en `inventory` (`App\Support\Realtime\StockBroadcastSql`, migración
+    `2026_12_03_000001`) manda con `realtime.send` el total de Exhibición y Bodega del producto al canal PRIVADO
+    `stock:store:{id}`, evento `stock`, dentro de la misma transacción (cero viajes extra desde PHP; con rollback
+    no sale). Cubre TODO lo que mueve stock. El aviso va en un bloque `EXCEPTION`: nunca tumba una venta. Solo
+    existe en Supabase (se salta en SQLite y en el Postgres local). Quitar: `DROP TRIGGER
+    tadaima_inventory_broadcast_stock ON inventory`.
+  - **Quién escucha:** el POS usa Sanctum, no Supabase Auth. `GET /realtime/token` (`RealtimeController`, sin
+    consultas a la base) firma un JWT de 1 h con `store_id` (la tienda del usuario; nunca la que pida) y
+    `pos_admin`. La política `tadaima_pos_stock_read` en `realtime.messages` solo deja escuchar ese canal; no hay
+    política de INSERT (ningún cliente manda mensajes). **No uses Postgres Changes**: exigiría dar SELECT de las
+    tablas a claves públicas y el repo es público. Las tablas siguen sin permisos para `anon`/`authenticated`:
+    ese token no lee datos. No le des permisos a `authenticated` sobre tablas del POS.
+  - **Config (Cloud Run):** `SUPABASE_REALTIME_URL`, `SUPABASE_REALTIME_KEY` (llave publicable) y
+    `SUPABASE_REALTIME_JWT_SECRET` (Secret Manager). Si falta una, el endpoint responde `enabled: false` y Caja
+    sigue como antes, con «Actualizar».
+  - **Web:** `useStockRealtime` (montado en `Layout`) → `lib/stockRealtimeClient.ts` (conexión, token que se
+    renueva solo) → `lib/stockRealtime.ts` (puro, con tests): parcha las consultas LIGERAS de la tienda y marca
+    como viejas las demás; no re-consulta por aviso (N cajas × N ventas pegarían al pool, regla 13). Solo pide la
+    lista de Caja al (re)conectar o cuando vuelve a haber stock de algo que no estaba en ella, máximo cada 10 s.
+    Indicador «Stock en vivo» junto a «Actualizar». La CSP (`landing/index.html`) lista el host del proyecto.
+  - **App móvil:** mismo endpoint y mismo canal (pendiente en su repo). Notificaciones en vivo: pendiente.
 - Estado de servidor en TanStack Query, persistido en IndexedDB (soporte offline).
 - La lógica de negocio pura va en `landing/src/lib/` con su test al lado.
 - **Botón global "Actualizar"** (2026-10-01, `lib/screenRefresh.ts`): vive en el sidebar
