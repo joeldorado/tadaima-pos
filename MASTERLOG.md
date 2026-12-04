@@ -4,6 +4,22 @@
 
 ---
 
+### Sesión 2026-12-04 — Precargado rápido de productos y tomos (PR #134) — rev tadaima-00185-luj
+
+**Origen:** Pier: dar de alta productos y tomos con lo mínimo (nombre y precio o costo), sin stock, y que la tienda complete el resto cuando llegue la mercancía. Decía que no lo dejaba guardar en 0.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00183-coj`. **Migración aditiva** (`2026_12_04_000001_add_preloaded_to_products`: `products.preloaded_at` y `preloaded_by`, nullable): al regresar las columnas se quedan y no estorban (el código viejo no las lee). Los productos precargados mientras tanto siguen existiendo, solo sin su etiqueta.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00183-coj=100 --project tadaimapos --region us-east1`
+
+- **Causa:** el servidor nunca bloqueó guardar sin stock; los candados estaban en los formularios de la web (el producto pedía una ubicación capturada y cada tomo más de 0 piezas, candado del 2026-06-11).
+- **Decisiones de Joel:** solo el admin precarga; etiqueta «Precargado · por Pier» y chip «Precargados» para que la tienda los vea; un producto puede existir sin precio pero no se vende hasta tenerlo; el cajero también completa, solo stock.
+- **Backend:** marca `products.preloaded_at` / `preloaded_by`, escrita solo desde `App\Support\PreloadedProduct` (`POST /products` y `POST /mangas` aceptan `preloaded: true`, que de otro rol se ignora). Se quita sola con stock > 0 y Precio Normal > 0 (log `product.preload_completed`). Filtro `?preloaded=1`, contador `precargados` en `/products/stats`, `preloaded` en Existencias por Tienda. `CheckoutService` rechaza la línea en $0 de un producto sin precios, salvo regalo. `tadaima:purge-no-stock` y `tadaima:depurar-tomos` saltan los precargados.
+- **Front:** el alta de producto del admin pide nombre y precio o costo, sin ubicación; el lote de tomos acepta tomos en 0 con confirmación; gerente y cajero dan de alta como siempre (`landing/src/lib/preload.ts`). Etiqueta en Productos, Tomos, detalle y Existencias por Tienda; «Sin precio» en la lista; Caja no agrega un producto sin precio; el cajero tiene «Stock» en los renglones precargados y «Cambiar existencia» en el letrero de código repetido. Detalle en `AGENTS.md` §5 «Precargados».
+- **Validación:** phpunit 1116 ✓; Postgres 17 local 1121 ✓; vitest 1131 ✓; type-check sin errores nuevos. Navegador local como admin y cajero: alta con solo nombre y costo, lote de tomos en 0, chip, Caja sin precio, completar stock y que la marca se quite. Candidato y dominio: `/` y `/tadaimaus/` 200, API 401 sin token, login con datos falsos 401, textos nuevos en el bundle, migración aplicada (lote 24), sin errores en logs.
+- **Conteo previo en prod (solo lectura):** 1 solo producto activo con stock y sin ningún precio (id 15408 «borrar», Centro, nunca vendido) y 0 líneas en $0 que no sean regalo en 90 días: el candado de precio no cambia nada de lo que la tienda vende hoy.
+- **Pendientes:** prueba en tienda con Pier y con sesión real en prod (el flujo del gerente solo está cubierto por tests). Editar un producto sigue creando filas en 0 en todos los almacenes de quien edita. El cajero puede abrir el alta de tomos desde el selector de tipo. La app móvil no muestra la etiqueta. El letrero de código repetido no sale con un SKU temporal `PEND-…`: conviene precargar con el código de barras real.
+- **En prod 2026-12-04 (Tijuana).**
+
 ### Sesión 2026-12-03 (b) — Stock en vivo con Supabase Realtime, desplegado APAGADO (PR #132) — rev tadaima-00183-coj
 
 **Origen:** Joel: que el stock de Caja se actualice solo en todas las PCs, sin recargas («usemos el live de Supabase»). Sigue al arreglo del PR #130.
