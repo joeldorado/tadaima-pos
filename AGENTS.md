@@ -8,7 +8,7 @@
 > Detalle adicional: [`CLAUDE.md`](CLAUDE.md) (comandos y arquitectura del frontend) y
 > [`backend/AGENTS.md`](backend/AGENTS.md) (API, ADRs y referencia de endpoints).
 >
-> Última revisión: 2026-11-24.
+> Última revisión: 2026-12-03.
 
 ---
 
@@ -538,6 +538,12 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   conexión (no «sin coincidencias»); «sin coincidencia» deja el código seleccionado para que el
   siguiente escaneo lo reemplace. La heurística es pura y con tests (`scanBurst.test.ts`): cualquier
   cambio de umbral va con su test.
+- **Stock en Caja: gana la consulta más nueva** (2026-12-03, Macro y Centro: «el agotado sigue saliendo»). Caja
+  tiene el mismo producto en tres consultas (lista vendible, búsqueda, `?ids=` del carrito) y otra PC no avisa
+  cuando vende. `lib/cajaStock.ts` arma el stock con la de `dataUpdatedAt` mayor y pone al día las líneas del
+  carrito (aviso si ya no alcanza). No vuelvas a dejar que la lista mande sobre la búsqueda. Todo cambio de stock
+  hecho desde una pantalla llama `invalidateStockQueries` (`lib/stockCaches.ts`). El servidor valida el stock por
+  PRODUCTO, no por línea (`CheckoutService::reserveStock`). Pendiente: Supabase Realtime para que se actualice solo.
 - Estado de servidor en TanStack Query, persistido en IndexedDB (soporte offline).
 - La lógica de negocio pura va en `landing/src/lib/` con su test al lado.
 - **Botón global "Actualizar"** (2026-10-01, `lib/screenRefresh.ts`): vive en el sidebar
