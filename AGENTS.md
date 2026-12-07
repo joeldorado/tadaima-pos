@@ -8,7 +8,7 @@
 > Detalle adicional: [`CLAUDE.md`](CLAUDE.md) (comandos y arquitectura del frontend) y
 > [`backend/AGENTS.md`](backend/AGENTS.md) (API, ADRs y referencia de endpoints).
 >
-> Última revisión: 2026-12-04.
+> Última revisión: 2026-12-07.
 
 ---
 
@@ -262,6 +262,25 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   stock cambió, 422. La app móvil no lo manda y sigue igual. Lo mismo ven admin y gerente con
   `can_view_cost` (el dato ya es visible a todos en "Existencias por Tienda").
 
+- **Guardar stock a mano (2026-12-07, reporte de Mario: «el stock se regresa», «0 de lo que sí hay»):** el
+  ajuste a mano FIJA un número (no suma), así que una pantalla con un número viejo pisa lo que pasó mientras
+  estaba abierta. Tres reglas, no las quites:
+  - **Solo viaja el almacén que el usuario cambió**, con `expected` = lo que la pantalla mostraba al abrir
+    (`landing/src/lib/stockEdits.ts`, puro y con tests). Lo usan «Editar producto», «Editar tomo», «Stock»
+    (QuickStock) y Administración → Inventario. Antes «Editar» mandaba TODOS los almacenes en cada guardado,
+    aunque solo cambiaras el precio (259 guardados así en 45 días).
+  - **El servidor rechaza un número viejo:** `StockAdjustmentService::setAbsolute` lee la fila con `FOR UPDATE`
+    y, si llega `expected` y el stock real ya es otro, responde 422 con `errors.code = STOCK_CHANGED` y
+    `errors.current` (`StockChangedException`). Si el stock ya es el que se quería poner, no hay error ni
+    movimiento. Sin `expected` fija el número como siempre (app móvil).
+  - **La pantalla no miente:** «Editar producto» no deja tocar el inventario hasta que carga (antes arrancaba
+    en 0 y dejaba guardar; si la carga falla lo dice, con «Reintentar», y guardar no cambia stock), espera a
+    que el stock se guarde antes de decir «actualizado» y, si un almacén falla, deja el modal abierto con el
+    número real y avisa cuál fue.
+  - Lo que sigue igual (uso, no falla): un traslado mueve stock hasta que la otra tienda da «Recibir»; sumar
+    a mano lo que llegó y luego recibir el traslado lo cuenta doble. «En tránsito» al crear el traslado y un
+    botón «Entrada» que sume son ideas pendientes (decisión de Pier).
+
 - **Historial de stock por producto (2026-11-19, pedido de Tadaima Tijuana):** botón «Historial» en el
   detalle de producto/tomo (Productos) y en el producto elegido de Existencias por Tienda. Muestra cada
   movimiento (`inventory_movements`) con fecha en hora de Tijuana, tipo legible, +/−, quién, referencia
@@ -317,8 +336,8 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   letrero solo sale con el código real (un SKU temporal `PEND-…` no se consulta): conviene precargar con
   el código de barras cuando se conoce.
 - `tadaima:purge-no-stock` y `tadaima:depurar-tomos` saltan los precargados.
-- Pendiente: la app móvil no muestra la etiqueta; editar un producto sigue creando filas en 0 en todos
-  los almacenes que ve quien edita (deja de ser «No asignado»).
+- Pendiente: la app móvil no muestra la etiqueta. (Desde 2026-12-07 editar un producto ya no crea filas en
+  0 en los almacenes que no se tocaron: ver «Guardar stock a mano».)
 
 ### Paquetes (2026-10-07)
 - Un **paquete** es un producto (`products.product_type='bundle'`) hecho de 2+ productos con

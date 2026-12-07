@@ -291,6 +291,11 @@ export interface InventoryItem {
 export interface UpdateInventoryInput {
   quantity: number
   notes?: string
+  /**
+   * Stock que la pantalla mostraba al cargar. Si el stock real ya es otro, el
+   * servidor responde 422 con `errors.code = ['STOCK_CHANGED']` y no lo pisa.
+   */
+  expected?: number
 }
 
 // ─── Pagination ───────────────────────────────────────────────────────────────
