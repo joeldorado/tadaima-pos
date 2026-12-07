@@ -649,6 +649,7 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
 cd backend && php artisan test                       # suite SQLite en memoria, no toca prod
 cd backend && vendor/bin/phpunit -c phpunit.pgsql.xml  # si tocaste SQL: Postgres 17 LOCAL
 cd landing && npm run test                           # vitest
+cd landing && npm run check:names                    # nombres sin definir (un import que falta truena en prod)
 ```
 
 ⚠️ Nunca apuntes una suite de tests a Supabase ni a ninguna base real: `RefreshDatabase`

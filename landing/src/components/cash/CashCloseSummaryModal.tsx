@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getCashSessionDetail } from "@tadaima/api";
 import type { CashSessionReport, CashSessionDetail, CashTicket } from "@tadaima/api";
 import { dispatchTicket } from "@/lib/ticketPrint";
+import { GIFT_COLOR } from "@/lib/giftLine";
 
 interface CashCloseSummaryModalProps {
   session: CashSessionReport;
