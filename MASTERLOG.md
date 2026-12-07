@@ -4,6 +4,23 @@
 
 ---
 
+### Sesión 2026-12-06 — El detalle del corte tronaba si traía un regalo (PR #136) — rev tadaima-00187-xoh
+
+**Origen:** Tadaima Centro: al abrir el detalle de un corte desde Caja salía la pantalla negra «Unexpected Application Error! GIFT_COLOR is not defined».
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00185-luj`. Sin migraciones ni cambios de backend: solo frontend.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00185-luj=100 --project tadaimapos --region us-east1`
+
+**Causa:** `landing/src/components/cash/CashCloseSummaryModal.tsx` pinta la etiqueta «REGALO» con `GIFT_COLOR` y nunca lo importó. Venía desde el botón Regalo (`0441a3b`, 2026-10-31, rev 00110-yaf). Solo tronaba cuando el corte traía un ticket con una línea de regalo; sin regalos esa línea no se evalúa, por eso tardó cinco semanas en salir. Los datos del corte (esperado, pagos, diferencia) nunca estuvieron mal: solo fallaba la pantalla. La página Ventas → Cortes no usa ese modal y no tronaba.
+
+**Qué entró:**
+- Import de `GIFT_COLOR` (`@/lib/giftLine`) en el modal del corte.
+- `npm run check:names` en `landing` (`scripts/check-names.mjs`): corre el type-check y falla solo con nombres sin definir (TS2304 / TS2552 / TS18004). El build de prod no corre `tsc` y el type-check completo arrastra ~450 errores viejos, así que un import que falta llegaba a prod sin aviso. Era el único caso en todo `landing`. Agregado a `AGENTS.md` §6 como paso antes de subir.
+
+**Pruebas:** `check:names` rojo antes y verde después; vitest 1,131 en verde; en local (SQLite) Caja → Cortes → corte con 2 regalos abre y muestra «REGALO». En la candidate: login 200, API 401 sin sesión, `/tadaimaus/` 200 y el bundle nuevo (`index-CfOs_E-y.js`) ya no trae `GIFT_COLOR` como nombre suelto (el anterior, `index-CfvECRhf.js`, sí). **Falta:** que Centro abra el corte real en prod (no se probó con sesión en prod).
+
+---
+
 ### Sesión 2026-12-04 — Precargado rápido de productos y tomos (PR #134) — rev tadaima-00185-luj
 
 **Origen:** Pier: dar de alta productos y tomos con lo mínimo (nombre y precio o costo), sin stock, y que la tienda complete el resto cuando llegue la mercancía. Decía que no lo dejaba guardar en 0.
