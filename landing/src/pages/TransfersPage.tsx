@@ -7,7 +7,7 @@ import {
 import { motion } from "motion/react";
 import { toast } from "sonner";
 import {
-  createTransfer, completeTransfer, cancelTransfer,
+  createTransfer, completeTransfer, cancelTransfer, getTransferReceivePreview,
   getProducts, getInventory,
 } from "@tadaima/api";
 import type { InventoryItem, Transfer, Warehouse } from "@tadaima/api";
@@ -24,6 +24,7 @@ import { errorMessage } from "@/lib/deletePreviewFormat";
 import { getStatusInfo } from "@/components/transfers/transferStatus";
 import { TransferDetailModal } from "@/components/transfers/TransferDetailModal";
 import { draftKeyFor, useFormDraft } from "@/hooks/useFormDraft";
+import { receiveConfirmMessage } from "@/lib/transferAlerts";
 import {
   isEmptyTransferDraft, sanitizeTransferDraft, transferDraftButtonLabel,
   TRANSFER_DRAFT_KEY, TRANSFER_DRAFT_VERSION,
@@ -580,10 +581,21 @@ export function TransfersPage() {
       toast.error("Solo el gerente de la tienda que recibe (o un admin) puede recibir esta transferencia");
       return false;
     }
-    // El stock se mueve al confirmar: solo cuando la mercancía ya llegó.
-    if (!window.confirm(`¿Ya llegó la mercancía del traslado #${id}?\nSe sumará al inventario de ${trf?.to_warehouse?.name ?? "la tienda destino"}.`)) return false;
     setActionLoading(prev => ({ ...prev, [id]: true }));
     try {
+      // Antes de preguntar: ¿a algún producto ya le sumaron stock a mano en la
+      // tienda que recibe? Si sí, recibir lo contaría dos veces (2026-12-07).
+      // Es un apoyo: si la consulta falla, queda la pregunta de siempre.
+      const increases = await getTransferReceivePreview(id)
+        .then(preview => preview.manual_increases)
+        .catch(() => []);
+      // El stock se mueve al confirmar: solo cuando la mercancía ya llegó.
+      const question = receiveConfirmMessage({
+        transferId: id,
+        destinationName: trf?.to_warehouse?.name ?? "la tienda destino",
+        increases,
+      });
+      if (!window.confirm(question)) return false;
       await completeTransfer(id);
       void invalidateTransfers();
       toast.success("Transferencia recibida — inventario actualizado");

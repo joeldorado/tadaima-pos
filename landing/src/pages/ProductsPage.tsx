@@ -35,6 +35,9 @@ import { useWarehousesQuery } from "@/hooks/queries/useWarehouses";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateStockQueries } from "@/lib/stockCaches";
 import { changedStockEdits, type StockEdit } from "@/lib/stockEdits";
+import { incomingHitBySave, stockRaiseConfirmMessage } from "@/lib/transferAlerts";
+import { useIncomingTransfers } from "@/hooks/useIncomingTransfers";
+import { IncomingTransferNotice } from "@/components/inventory/IncomingTransferNotice";
 import { generateBarcode, generatePlaceholderSku } from "@/lib/barcode";
 import { isSkuMatch } from "@/lib/productCode";
 import { isPreloadCreate, preloadNotice, preloadedLabel, priceRequirementMessage, productFormRequirements } from "@/lib/preload";
@@ -752,6 +755,9 @@ function ProductModal({
   // sobrevive a cerrar el modal (solo se borra al crear o con "Limpiar
   // datos"), es por usuario y la foto va aparte en IndexedDB (lib/draftFiles).
   const { user: draftUser } = useAuth();
+  // Traslados pendientes que traen este producto hacia la tienda: aviso para
+  // no sumar a mano lo que entra con «Recibir» (lib/transferAlerts).
+  const incoming = useIncomingTransfers(product?.id);
   const draftKey = productDraftKey(draftUser?.id);
   const { draft, saveDraft, clearDraft, pauseDraft, resumeDraft } = useFormDraft<ProductDraft>({
     key: draftKey,
@@ -1008,15 +1014,21 @@ function ProductModal({
       toast.info("Se generó un SKU temporal — edítalo cuando conozcas el código real.");
     }
 
-    setSaving(true);
-    // Mientras se guarda no se escribe el borrador: si el padre cierra el
-    // modal a media creación, no se reescribe lo que ya se creó.
-    pauseDraft();
     // Stock: solo viaja el almacén que el usuario cambió, con lo que la
     // pantalla veía (lib/stockEdits). Sin inventario cargado no viaja nada.
     const stockEdits = product && origLoaded
       ? changedStockEdits(originalQtyRef.current, formData.stockUbicaciones ?? [])
       : [];
+    // Sube stock con un traslado en camino hacia esa tienda: se pregunta
+    // antes, porque sumarlo aquí y luego dar «Recibir» lo cuenta dos veces.
+    const incomingHits = incomingHitBySave(incoming, stockEdits, warehouseId =>
+      locations.find(loc => loc.warehouseId === warehouseId)?.storeId);
+    if (incomingHits.length > 0 && !window.confirm(stockRaiseConfirmMessage(formData.nombre || product?.nombre || "Este producto", incomingHits))) return;
+
+    setSaving(true);
+    // Mientras se guarda no se escribe el borrador: si el padre cierra el
+    // modal a media creación, no se reescribe lo que ya se creó.
+    pauseDraft();
     // El respaldo de «Regresar a como estaba» se escribe en cuanto algún
     // almacén SÍ se guardó, aunque el resto del guardado falle después.
     let stockSent = false;
@@ -1510,6 +1522,8 @@ function ProductModal({
                 <label className="text-[10px] font-black uppercase tracking-widest ml-1" style={{ color: T.textMuted }}>
                   Existencias por Tienda · Piso y Bodega
                 </label>
+
+                <IncomingTransferNotice transfers={incoming} showStore={storeCards.length > 1} />
 
                 {inventoryLocked && (
                   <div role="status" className="flex items-center justify-between gap-3 rounded-2xl px-4 py-3 flex-wrap"

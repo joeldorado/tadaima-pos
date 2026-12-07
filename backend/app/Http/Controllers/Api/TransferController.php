@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreTransferRequest;
 use App\Http\Resources\TransferResource;
+use App\Models\Product;
 use App\Models\Transfer;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\TransferAlertService;
 use App\Services\TransferService;
 use App\Support\DateRange;
 use Illuminate\Http\JsonResponse;
@@ -172,6 +174,49 @@ class TransferController extends Controller
         $transfer->load('items.product.images');
 
         return $this->success(\App\Http\Resources\TransferItemResource::collection($transfer->items));
+    }
+
+    /**
+     * GET /products/{product}/incoming-transfers
+     * Traslados PENDIENTES que traen este producto hacia la tienda (2026-12-07):
+     * aviso al subir stock a mano, para no contar dos veces lo que viene en
+     * camino. Gerente y cajero: su tienda (otra → 403; sin tienda → lista
+     * vacía). Admin: todas, o la que pida con `store_id`. Solo lectura.
+     */
+    public function incomingForProduct(Request $request, Product $product, TransferAlertService $alerts): JsonResponse
+    {
+        $request->validate(['store_id' => ['nullable', 'integer']]);
+
+        $user    = $request->user();
+        $isAdmin = $this->isAdminUser($user);
+        $storeId = $request->filled('store_id') ? $request->integer('store_id') : null;
+
+        if (! $isAdmin) {
+            if ($storeId !== null && ($resp = $this->storeScopeError($request, $storeId))) {
+                return $resp;
+            }
+            $storeId = $user?->store_id !== null ? (int) $user->store_id : null;
+            if ($storeId === null) {
+                return $this->success([]);
+            }
+        }
+
+        return $this->success($alerts->incomingFor($product, $storeId));
+    }
+
+    /**
+     * GET /transfers/{transfer}/receive-preview
+     * Antes de «Recibir» (2026-12-07): productos del traslado a los que ya les
+     * sumaron stock a mano en la tienda destino desde que se pidió. Es un aviso,
+     * no un candado: `complete` no lo revisa. Solo lectura.
+     */
+    public function receivePreview(Transfer $transfer, TransferAlertService $alerts): JsonResponse
+    {
+        if (! $this->canAccessTransfer($transfer, request()->user())) {
+            return $this->error('No tienes acceso a este traslado.', 403);
+        }
+
+        return $this->success(['manual_increases' => $alerts->manualIncreasesFor($transfer)]);
     }
 
     /**

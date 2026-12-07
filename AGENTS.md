@@ -280,6 +280,20 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   - Lo que sigue igual (uso, no falla): un traslado mueve stock hasta que la otra tienda da «Recibir»; sumar
     a mano lo que llegó y luego recibir el traslado lo cuenta doble. «En tránsito» al crear el traslado y un
     botón «Entrada» que sume son ideas pendientes (decisión de Pier).
+- **Avisos contra el doble conteo de un traslado (2026-12-07, pedido de Joel):** son avisos, **no candados**
+  (a veces sí llega mercancía aparte del traslado). El servidor solo lee; `complete` y el guardado de stock
+  no revisan nada de esto.
+  - **Al subir stock a mano:** «Stock» (QuickStock), «Editar producto» y «Editar tomo» muestran el letrero
+    «Viene un traslado en camino» si el producto tiene un traslado PENDIENTE hacia esa tienda
+    (`GET /products/{id}/incoming-transfers`, `useIncomingTransfers`, `IncomingTransferNotice`). Si además el
+    guardado SUBE el stock de esa tienda en neto, pregunta antes de guardar. Pasar piezas de Bodega a Piso da
+    neto 0 y no pregunta.
+  - **Al dar «Recibir»:** Traslados consulta `GET /transfers/{id}/receive-preview`; si a algún producto del
+    traslado ya le sumaron stock a mano en la tienda destino desde que se pidió (neto de `ajuste` + `entrada`
+    > 0), la pregunta de «Recibir» los lista y advierte que quedarían contados dos veces.
+  - Lógica pura y textos en `landing/src/lib/transferAlerts.ts` (con tests); servidor en
+    `App\Services\TransferAlertService`. Si la consulta del aviso falla, no hay aviso y todo sigue igual.
+    Administración → Inventario y la app móvil no tienen el aviso.
 
 - **Historial de stock por producto (2026-11-19, pedido de Tadaima Tijuana):** botón «Historial» en el
   detalle de producto/tomo (Productos) y en el producto elegido de Existencias por Tienda. Muestra cada
