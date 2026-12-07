@@ -4,6 +4,24 @@
 
 ---
 
+### Sesión 2026-12-07 — El guardado de stock a mano ya no pisa lo que el usuario no tocó (PR #138) — rev tadaima-00189-wol
+
+**Origen:** Mario (gerente de Macro, «pasa en ambas sucursales»): traslados que «se revierten» a los días, stock que aparece o queda en 0, una pieza de más al agregar stock mientras se vende y cambios que «no surten efecto» con mala conexión.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00187-xoh`. Sin migraciones. Al regresar, el servidor ignora el `expected` que mande un navegador con el bundle nuevo (el guardado funciona como antes).
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00187-xoh=100 --project tadaimapos --region us-east1`
+
+- **Diagnóstico (prod, solo lectura):** el sistema no revierte stock solo. Las 7,161 filas de `inventory` cuadran con `inventory_movements` (0 descuadres, 0 negativos), no hay tarea programada, un traslado recibido no se puede revertir y en 21 días de logs no hay guardados de stock fallidos (solo 4 × 429 del 24-nov, ya arreglado). Lo que ven es en buena parte uso: el traslado mueve stock hasta «Recibir» (de 1 a 40 h después de crearlo); sumar a mano lo que llegó y luego recibir el traslado lo cuenta doble (TRASLADO-48); los «regresos» en Centro son ajustes a mano de la cuenta compartida «Caja Principal Centro». Realtime no escribe stock: el trigger solo avisa.
+- **Fallas nuestras que sí había:** «Editar producto» y «Editar tomo» mandaban el stock de TODOS los almacenes en cada guardado, con el número de cuando se abrió el modal (259 guardados así en 45 días: Mario 143, Centro 77, Pier 39); el modal arrancaba en 0 y dejaba guardar antes de cargar las existencias; decía «actualizado» sin esperar el stock; el ajuste absoluto no tenía candado (7 altas de stock a menos de 3 min de una venta del mismo producto en 45 días).
+- **Backend:** `StockAdjustmentService::setAbsolute` lee la fila con `FOR UPDATE` y acepta `expected` opcional; si llega y el stock real ya es otro responde 422 con `errors.code = STOCK_CHANGED` y `errors.current` (`StockChangedException`). Si el stock ya es el deseado, 200 sin movimiento. `PUT /inventory/{p}/{w}` y `PUT /manga-inventory/{p}/{w}` lo aceptan; sin `expected` todo sigue igual (app móvil).
+- **Front:** `landing/src/lib/stockEdits.ts` (puro, con tests) saca solo los almacenes cambiados, cada uno con su `expected`. «Editar producto» bloquea el inventario hasta que carga (aviso y «Reintentar» si falla), espera el stock antes de cerrar y, si un almacén falla, deja el modal abierto con el número real y un aviso por almacén. «Editar tomo», «Stock» (QuickStock) y Administración → Inventario mandan `expected` y recargan al recibir el rechazo. Regla en `AGENTS.md` §5 «Guardar stock a mano».
+- **Validación:** phpunit 1,122 ✓ (5 omitidos); Postgres 17 local 1,127 ✓; vitest 1,142 ✓; `check:names` ✓; type-check 444 = 444 (sin nuevos); `vite build` ✓. Navegador local: cambiar solo el precio no manda stock; guardar con un número viejo da 422, avisa «ahora hay 6 (tú veías 7)» y recarga; el guardado bueno manda un solo almacén. Candidata y dominio: `/`, `/login` y `/tadaimaus/` 200, API 401 sin token, `STOCK_CHANGED` en el bundle (`index-Bg6N6Ien.js`), «Nothing to migrate», sin errores en logs.
+- **Pendientes:** prueba en tienda con sesión real (en prod no se probó con sesión). No hay test de la carrera real venta contra ajuste, solo de la regla de `expected`. Las dos últimas correcciones de `ProductsPage.tsx` (recargar el inventario solo si el stock ya viajó; respaldo de «Regresar a como estaba» en guardados parciales) no se probaron en navegador. Decisión de negocio con Pier: traslado «en tránsito» al crearlo y botón «Entrada de mercancía» que sume.
+- **Realtime sigue APAGADO:** el secreto `supabase-realtime-jwt-secret` no existe en Secret Manager; lo sube Joel.
+- **En prod 2026-12-07 (Tijuana).**
+
+---
+
 ### Sesión 2026-12-06 — El detalle del corte tronaba si traía un regalo (PR #136) — rev tadaima-00187-xoh
 
 **Origen:** Tadaima Centro: al abrir el detalle de un corte desde Caja salía la pantalla negra «Unexpected Application Error! GIFT_COLOR is not defined».
