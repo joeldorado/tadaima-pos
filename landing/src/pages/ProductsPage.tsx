@@ -34,6 +34,7 @@ import { useStoresQuery } from "@/hooks/queries/useStores";
 import { useWarehousesQuery } from "@/hooks/queries/useWarehouses";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateStockQueries } from "@/lib/stockCaches";
+import { changedStockEdits, type StockEdit } from "@/lib/stockEdits";
 import { generateBarcode, generatePlaceholderSku } from "@/lib/barcode";
 import { isSkuMatch } from "@/lib/productCode";
 import { isPreloadCreate, preloadNotice, preloadedLabel, priceRequirementMessage, productFormRequirements } from "@/lib/preload";
@@ -715,7 +716,18 @@ function ProductModal({
   // Promise<void> (2026-08-04): el modal espera la confirmación del padre
   // antes de cerrarse — si el guardado falla (SKU duplicado, etc.) el modal
   // se queda abierto con los datos intactos en vez de perderlos.
-  onSave: (p: Producto, imageFile?: File, pendingPromoIds?: number[]) => Promise<void>;
+  /**
+   * `stockEdits`: solo los almacenes que el usuario cambió (edición).
+   * `onStockSent(saved)`: el padre avisa cuando YA mandó el stock al servidor
+   * y cuántos almacenes sí se guardaron (aunque después falle otra cosa).
+   */
+  onSave: (
+    p: Producto,
+    imageFile?: File,
+    pendingPromoIds?: number[],
+    stockEdits?: StockEdit[],
+    onStockSent?: (saved: number) => void,
+  ) => Promise<void>;
   onDelete?: (p: Producto) => void;
   product?: Producto;
   isAdmin: boolean;
@@ -889,12 +901,21 @@ function ProductModal({
   const originalQtyRef = useRef<Map<number, number>>(new Map());
   // Tick para re-render cuando el original llega async (el ref no re-renderiza).
   const [origLoaded, setOrigLoaded] = useState(false);
+  // Sin el inventario cargado NO se manda stock al guardar (2026-12-07): antes
+  // los campos arrancaban en 0 y, con conexión lenta o si la carga fallaba,
+  // guardar ponía 0 en todos los almacenes.
+  const [invLoadFailed, setInvLoadFailed] = useState(false);
+  // Se incrementa para volver a pedir el inventario (reintentar, o cuando el
+  // servidor rechazó un stock que ya había cambiado).
+  const [invReload, setInvReload] = useState(0);
   // Cantidad del control "Mover piezas" por tienda (key = storeId).
   const [moveQty, setMoveQty] = useState<Record<string, string>>({});
 
   // Load real inventory quantities from backend when editing an existing product
   useEffect(() => {
     if (!product) return
+    setOrigLoaded(false);
+    setInvLoadFailed(false);
     void getInventory({ product_id: product.id }).then(items => {
       const orig = new Map<number, number>();
       for (const i of items) orig.set(i.warehouse_id, i.quantity);
@@ -917,8 +938,8 @@ function ProductModal({
           }
         }),
       }))
-    }).catch(() => {})
-  }, [product?.id])
+    }).catch(() => { setInvLoadFailed(true); })
+  }, [product?.id, invReload])
 
   // Precargado rápido (2026-12-04): el admin guarda con nombre y precio o
   // costo, sin stock; los demás roles con lo de siempre. Reglas en lib/preload.
@@ -965,19 +986,16 @@ function ProductModal({
     // BACKUP de inventario (Joel 2026-07-24): si este guardado CAMBIA
     // existencias de un producto existente, se guarda cómo estaban ANTES —
     // un solo slot, para poder "regresar como estaba" tras un accidente.
-    if (product && origLoaded) {
-      const changed = (formData.stockUbicaciones ?? []).some(loc =>
-        loc.warehouseId !== undefined
-        && (loc.quantity ?? 0) !== (originalQtyRef.current.get(loc.warehouseId) ?? 0));
-      if (changed) {
-        localStorage.setItem("tadaima-inv-backup", JSON.stringify({
+    // Se escribe DESPUÉS de guardar (abajo): si el servidor rechaza el stock,
+    // el letrero «el guardado anterior cambió el inventario» no debe salir.
+    const inventoryBackup = product && origLoaded
+      ? {
           productId: product.id,
           productName: formData.nombre ?? "",
           at: Date.now(),
           values: [...originalQtyRef.current.entries()].map(([warehouseId, qty]) => ({ warehouseId, qty })),
-        }));
-      }
-    }
+        }
+      : null;
 
     // Alta remota sin SKU conocido (reporte de cliente 2026-08-04): el
     // campo sigue siendo obligatorio en el backend, pero nunca debe
@@ -994,8 +1012,22 @@ function ProductModal({
     // Mientras se guarda no se escribe el borrador: si el padre cierra el
     // modal a media creación, no se reescribe lo que ya se creó.
     pauseDraft();
+    // Stock: solo viaja el almacén que el usuario cambió, con lo que la
+    // pantalla veía (lib/stockEdits). Sin inventario cargado no viaja nada.
+    const stockEdits = product && origLoaded
+      ? changedStockEdits(originalQtyRef.current, formData.stockUbicaciones ?? [])
+      : [];
+    // El respaldo de «Regresar a como estaba» se escribe en cuanto algún
+    // almacén SÍ se guardó, aunque el resto del guardado falle después.
+    let stockSent = false;
+    const onStockSent = (saved: number): void => {
+      stockSent = true;
+      if (inventoryBackup && saved > 0) {
+        localStorage.setItem("tadaima-inv-backup", JSON.stringify(inventoryBackup));
+      }
+    };
     try {
-      await onSave({ ...formData, sku, id: formData.id || Date.now() } as Producto, imageFile ?? undefined, pendingPromoIds);
+      await onSave({ ...formData, sku, id: formData.id || Date.now() } as Producto, imageFile ?? undefined, pendingPromoIds, stockEdits, onStockSent);
       clearDraft();
       if (!product) void clearDraftFiles(draftKey);
     } catch {
@@ -1004,6 +1036,11 @@ function ProductModal({
       // lo que capturó (antes el modal se cerraba de golpe y se perdía todo).
       // Tampoco se limpia el borrador — es justo el caso que protege.
       resumeDraft();
+      // Si el stock YA viajó al servidor, se vuelve a pedir el inventario para
+      // que los campos muestren lo que de verdad quedó guardado (p. ej. el
+      // servidor rechazó un stock que cambió con el modal abierto). Si falló
+      // algo ANTES de mandarlo, lo que el usuario tecleó se queda como está.
+      if (product && stockSent) setInvReload(n => n + 1);
     } finally {
       setSaving(false);
     }
@@ -1371,6 +1408,9 @@ function ProductModal({
             // Los deltas/mover/restablecer solo tienen sentido editando un
             // producto existente CON el original ya cargado.
             const trackChanges = !!product && origLoaded;
+            // Editando sin el inventario cargado: los campos no se tocan y al
+            // guardar no viaja stock.
+            const inventoryLocked = !!product && !origLoaded;
 
             // Backup del guardado anterior (un slot): permite "regresar como
             // estaba" si el último guardado movió inventario por accidente.
@@ -1446,8 +1486,9 @@ function ProductModal({
                   <div className="flex items-center gap-2">
                     <input
                       type="number" min={0}
-                      value={qtyStr(loc.warehouseId)}
-                      placeholder="0"
+                      value={inventoryLocked ? "" : qtyStr(loc.warehouseId)}
+                      placeholder={inventoryLocked ? "…" : "0"}
+                      disabled={inventoryLocked}
                       onChange={e => setQty(loc, e.target.value)}
                       className="w-full px-2 py-2 rounded-xl text-center outline-none font-black text-base"
                       style={T.input}
@@ -1469,6 +1510,29 @@ function ProductModal({
                 <label className="text-[10px] font-black uppercase tracking-widest ml-1" style={{ color: T.textMuted }}>
                   Existencias por Tienda · Piso y Bodega
                 </label>
+
+                {inventoryLocked && (
+                  <div role="status" className="flex items-center justify-between gap-3 rounded-2xl px-4 py-3 flex-wrap"
+                    style={invLoadFailed
+                      ? { background: "rgba(251,191,36,0.10)", border: "1px solid rgba(251,191,36,0.4)" }
+                      : { background: PRODUCT_THEME.surfaceMuted, border: PRODUCT_THEME.borderSubtle }}>
+                    <span className="text-[11px] font-bold min-w-0" style={{ color: invLoadFailed ? "#FBBF24" : T.textMuted }}>
+                      {invLoadFailed
+                        ? "No se pudieron cargar las existencias. Si guardas ahora, el stock no cambia."
+                        : "Cargando existencias…"}
+                    </span>
+                    {invLoadFailed && (
+                      <button
+                        type="button"
+                        onClick={() => setInvReload(n => n + 1)}
+                        className="shrink-0 rounded-xl px-3 py-2 text-[10px] font-black uppercase tracking-wider"
+                        style={{ background: "rgba(251,191,36,0.14)", border: "1px solid rgba(251,191,36,0.45)", color: "#FBBF24", cursor: "pointer" }}
+                      >
+                        Reintentar
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* No warehouses at all */}
                 {locations.length === 0 && (
@@ -1507,8 +1571,13 @@ function ProductModal({
                       onClick={() => {
                         // Rellena los INPUTS con los valores previos — el cambio
                         // solo se hace real al presionar "Guardar Cambios".
+                        // Solo los almacenes que el respaldo trae: los demás
+                        // se quedan como están (antes se ponían en 0).
                         const prev = new Map((backup?.values ?? []).map(v => [v.warehouseId, v.qty]));
-                        for (const loc of locations) setQty(loc, String(prev.get(loc.warehouseId) ?? 0));
+                        for (const loc of locations) {
+                          const qty = prev.get(loc.warehouseId);
+                          if (qty !== undefined) setQty(loc, String(qty));
+                        }
                         toast.success("Inventario anterior cargado — revisa y presiona Guardar Cambios");
                       }}
                       className="shrink-0 rounded-xl px-3 py-2 text-[10px] font-black uppercase tracking-wider"
@@ -2266,7 +2335,13 @@ export function ProductsPage() {
     }
   };
 
-  const handleSaveProduct = async (p: Producto, imageFile?: File, pendingPromoIds?: number[]): Promise<void> => {
+  const handleSaveProduct = async (
+    p: Producto,
+    imageFile?: File,
+    pendingPromoIds?: number[],
+    stockEdits: StockEdit[] = [],
+    onStockSent?: (saved: number) => void,
+  ): Promise<void> => {
     // Alta vs edición según el modal abierto, NO según la página cargada
     // (2026-09-25): un producto abierto desde el aviso de código repetido casi
     // nunca está en la página actual y se iba por la rama de alta (422).
@@ -2364,28 +2439,36 @@ export function ProductsPage() {
         throw err;
       }
     } else {
-      // Inventario por ubicación: fire-and-forget como siempre, independiente
-      // del resultado del guardado de los campos principales de abajo (cada
-      // falla ya tiene su propio toast por ubicación).
-      const stockSaves: Promise<unknown>[] = [];
-      for (const loc of p.stockUbicaciones) {
-        if (loc.warehouseId !== undefined && loc.warehouseId > 0) {
-          stockSaves.push(updateInventory(p.id, loc.warehouseId, {
-            quantity: loc.quantity ?? loc.stock ?? 0,
-          }).catch((err: unknown) => {
-            const msg = (err as { message?: string }).message ?? 'Error al actualizar stock';
-            toast.error(`Stock no actualizado en ${loc.ubicacion}: ${msg}`);
-          }));
+      // Inventario (2026-12-07): solo los almacenes que el usuario cambió, y
+      // cada uno con lo que la pantalla veía (`expected`). Antes viajaban
+      // TODOS con el número cargado al abrir y un guardado de precio pisaba la
+      // venta o el traslado que hubiera entrado mientras tanto. Se espera la
+      // respuesta antes de decir «actualizado» (y un precargado necesita el
+      // stock ANTES que los datos para que el servidor quite la marca).
+      const stockResults = await Promise.allSettled(stockEdits.map(edit =>
+        updateInventory(p.id, edit.warehouseId, { quantity: edit.quantity, expected: edit.expected })));
+      const stockFailures = stockResults.flatMap((result, i) => {
+        if (result.status !== "rejected") return [];
+        const edit = stockEdits[i];
+        const where = p.stockUbicaciones.find(loc => loc.warehouseId === edit?.warehouseId)?.ubicacion ?? "un almacén";
+        const msg = (result.reason as { message?: string } | null)?.message ?? "Error al actualizar stock";
+        return [{ where, msg }];
+      });
+      const stockFailed = stockFailures.length > 0;
+      if (stockEdits.length > 0) onStockSent?.(stockEdits.length - stockFailures.length);
+      // Un aviso por almacén, con el motivo a la vista (sin un «actualizado»
+      // verde encima que lo tape).
+      const reportStockFailures = (suffix: string): void => {
+        for (const failure of stockFailures) {
+          toast.error(`Stock no actualizado en ${failure.where}`, {
+            description: `${failure.msg}${suffix}`,
+            duration: 15000,
+          });
         }
-      }
-      // Refrescar cuando el stock YA se guardó: el refresco de abajo puede
-      // llegar antes y dejar el número viejo en Caja y en la tabla.
-      if (stockSaves.length > 0) {
-        void Promise.all(stockSaves).then(() => invalidateStockQueries(queryClient));
-      }
-      // Precargado: el stock se guarda ANTES que los datos, para que el servidor
-      // vea las dos cosas (stock y precio) al decidir si quita la marca.
-      if (p.preloadedAt) await Promise.all(stockSaves);
+      };
+      // Refrescar cuando el stock YA se guardó: si no, Caja y la tabla se
+      // quedan con el número viejo.
+      if (stockEdits.length > 0) void invalidateStockQueries(queryClient);
 
       // Persist product field changes to backend
       try {
@@ -2406,26 +2489,37 @@ export function ProductsPage() {
             ...(p.precioE !== undefined && p.precioE > 0 ? { price_5: p.precioE } : {}),
           },
         });
-        setIsModalOpen(false);
-        setEditingProduct(undefined);
+        // Con stock sin guardar el modal se queda abierto (abajo) para que el
+        // usuario vea las existencias reales y decida.
+        if (!stockFailed) {
+          setIsModalOpen(false);
+          setEditingProduct(undefined);
+        }
+        reportStockFailures(" Lo demás sí se guardó.");
+        const notifySaved = (): void => {
+          if (!stockFailed) toast.success(`Producto "${p.nombre}" actualizado`);
+        };
 
         if (imageFile) {
           // Delete existing images before uploading the new one
           await Promise.allSettled(p.imageIds.map(id => removeProductImage(p.id, id)));
           void uploadProductImage(p.id, imageFile)
-            .then(() => toast.success(`Producto "${p.nombre}" actualizado`))
+            .then(notifySaved)
             .catch(() => { toast.error('Producto actualizado, pero no se pudo subir la imagen.'); })
             .finally(() => void invalidateProducts());
         } else {
           void invalidateProducts();
-          toast.success(`Producto "${p.nombre}" actualizado`);
+          notifySaved();
         }
       } catch (err: unknown) {
         const msg = (err as { message?: string }).message ?? 'Error al actualizar producto';
         toast.error(msg);
+        reportStockFailures("");
         void invalidateProducts();
         throw err;
       }
+      // El modal no se cierra: recarga el inventario y deja corregir.
+      if (stockFailed) throw new Error("stock-not-saved");
     }
   };
 

@@ -99,10 +99,12 @@ export async function updateMangaInventory(
   mangaId: number,
   warehouseId: number,
   quantity: number,
+  /** Stock que la pantalla mostraba al cargar (ver `UpdateInventoryInput.expected`). */
+  expected?: number,
 ): Promise<MangaInventoryItem> {
   const response = await apiClient.put<MangaInventoryItem>(
     `/manga-inventory/${mangaId}/${warehouseId}`,
-    { quantity },
+    expected === undefined ? { quantity } : { quantity, expected },
   )
   return response.data
 }

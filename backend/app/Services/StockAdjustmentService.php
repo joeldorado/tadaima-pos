@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\StockChangedException;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\SystemLog;
@@ -22,6 +23,13 @@ use Illuminate\Support\Facades\DB;
  * `inventory` se crea si no existía, pero no hay movimiento ni log.
  *
  * Los guards (scope de tienda, paquetes, tipo manga) viven en cada controller.
+ *
+ * Candado y «lo que yo vi» (2026-12-07): la fila se lee con `FOR UPDATE`, así
+ * un ajuste espera a la venta o al traslado que la tenga tomada y calcula sobre
+ * el número ya actualizado (antes leía sin candado y podía pisar esa resta).
+ * Con `$expected` (el stock que mostraba la pantalla al abrir) el ajuste se
+ * rechaza si el stock real ya es otro: `StockChangedException`. Sin `$expected`
+ * fija el número como siempre (app móvil).
  */
 class StockAdjustmentService
 {
@@ -30,11 +38,19 @@ class StockAdjustmentService
 
     /**
      * @return array{inventory: Inventory, old: float, delta: float}
+     *
+     * @throws StockChangedException si viene `$expected` y el stock real ya es otro
      */
-    public function setAbsolute(int $productId, int $warehouseId, float $newQty, int $userId, ?string $notes = null): array
-    {
-        return DB::transaction(function () use ($productId, $warehouseId, $newQty, $userId, $notes): array {
-            $inventory = Inventory::firstOrCreate(
+    public function setAbsolute(
+        int $productId,
+        int $warehouseId,
+        float $newQty,
+        int $userId,
+        ?string $notes = null,
+        ?float $expected = null,
+    ): array {
+        return DB::transaction(function () use ($productId, $warehouseId, $newQty, $userId, $notes, $expected): array {
+            $inventory = Inventory::lockForUpdate()->firstOrCreate(
                 ['product_id' => $productId, 'warehouse_id' => $warehouseId],
                 ['quantity' => 0],
             );
@@ -45,6 +61,19 @@ class StockAdjustmentService
             if (abs($delta) < self::EPSILON) {
                 // Sin cambio real: ni movimiento ni log (ruido "0 → 0").
                 return ['inventory' => $inventory, 'old' => $oldQty, 'delta' => 0.0];
+            }
+
+            if ($expected !== null && abs($oldQty - $expected) >= self::EPSILON) {
+                $inventory->load(['product', 'warehouse']);
+                $where = sprintf(
+                    '«%s» en %s',
+                    $inventory->product?->name ?? "Producto #{$productId}",
+                    $inventory->warehouse?->name ?? "Bodega #{$warehouseId}",
+                );
+
+                // Al salir con excepción la transacción se deshace: no queda
+                // ni la fila en 0 que `firstOrCreate` pudo haber creado.
+                throw new StockChangedException(current: $oldQty, expected: $expected, where: $where);
             }
 
             InventoryMovement::create([

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\StockChangedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\MoveInventoryRequest;
 use App\Http\Requests\StoreInventoryMovementRequest;
@@ -231,7 +232,9 @@ class InventoryController extends Controller
      * misma que ya había, NO deja rastro (2026-10-29): el modal de editar
      * producto manda todos los almacenes y generaba miles de "0 → 0".
      *
-     * Body: { quantity: float, notes?: string }
+     * Body: { quantity: float, notes?: string, expected?: float }
+     * `expected` = el stock que mostraba la pantalla; si ya es otro → 422 con
+     * `errors.code = STOCK_CHANGED` y `errors.current` (2026-12-07).
      */
     public function update(UpdateInventoryRequest $request, int $productId, int $warehouseId): JsonResponse
     {
@@ -247,13 +250,18 @@ class InventoryController extends Controller
             return $resp;
         }
 
-        $result = (new StockAdjustmentService())->setAbsolute(
-            productId: $productId,
-            warehouseId: $warehouseId,
-            newQty: (float) $request->quantity,
-            userId: (int) $request->user()->id,
-            notes: $request->notes,
-        );
+        try {
+            $result = (new StockAdjustmentService())->setAbsolute(
+                productId: $productId,
+                warehouseId: $warehouseId,
+                newQty: (float) $request->quantity,
+                userId: (int) $request->user()->id,
+                notes: $request->notes,
+                expected: $request->filled('expected') ? (float) $request->expected : null,
+            );
+        } catch (StockChangedException $e) {
+            return $this->error($e->getMessage(), 422, $e->errors());
+        }
 
         $record = $result['inventory']->load(['product', 'warehouse']);
 

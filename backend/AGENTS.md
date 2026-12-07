@@ -344,7 +344,7 @@ permitido); `/products` no crea ni re-tipa paquetes; `PurgeNoStockProductsComman
 | POST | `/mangas` · PUT `/mangas/{id}` · DELETE `/mangas/{id}` | CRUD. DELETE = misma puerta que `/products` (`ProductDeletionService`, `expected` opcional); la vista previa es `GET /products/{id}/delete-preview` |
 | POST | `/mangas/{manga}/image/upload` | Imagen |
 | GET | `/manga-inventory` | Inventario de mangas |
-| PUT | `/manga-inventory/{mangaId}/{warehouseId}` | Ajuste de stock |
+| PUT | `/manga-inventory/{mangaId}/{warehouseId}` | Ajuste de stock de un tomo. Mismo `expected` opcional y mismo 422 `STOCK_CHANGED` que `PUT /inventory/{p}/{w}` |
 
 ### Inventario (`InventoryController`)
 
@@ -352,7 +352,7 @@ permitido); `/products` no crea ni re-tipa paquetes; `PurgeNoStockProductsComman
 |---|---|---|
 | GET | `/inventory` | Existencias scoped por tienda del usuario (eager-load warehouse.store) |
 | GET/POST | `/inventory/movements` | Historial / registrar movimiento. Lo usa la app móvil: **no cambiarlo** (`from`/`to` por fecha UTC; el Historial de stock tiene su propio endpoint, ver Productos) |
-| PUT | `/inventory/{productId}/{warehouseId}` | Ajuste de stock (registra movimiento) |
+| PUT | `/inventory/{productId}/{warehouseId}` | Ajuste ABSOLUTO de stock (`StockAdjustmentService::setAbsolute`, registra movimiento `ajuste`; sin cambio real no escribe nada). `{ quantity, notes?, expected? }`. `expected` (2026-12-07) = el stock que mostraba la pantalla: la fila se lee con `FOR UPDATE` y, si el stock real ya es otro, 422 con `errors.code[0] = STOCK_CHANGED` y `errors.current[0]` = el stock de ahora (no se guarda nada). Si el stock ya es `quantity`, 200 sin movimiento. Sin `expected` fija el número como siempre (app móvil). La web manda solo los almacenes que el usuario cambió |
 | GET | `/inventory/products-stock` | **Cross-tienda.** Lista paginada de productos con existencias por tienda embebidas. Cualquier rol autenticado; sin filtro de tienda; sin costos. `?search=&page=&per_page=` (máx 1000, para el Excel; orden con desempate por `id`). Respuesta: `{ data: [{ id, name, sku, image, stock: [{ store_id, store_name, phone, exhibicion, bodega }] }], pagination }`. Cada producto trae `preloaded` (bool, 2026-12-04). Exclusivo de la pantalla "Existencias por Tienda". |
 | GET | `/inventory/by-product/{productId}` | **Cross-tienda.** Existencias de UN producto en todas las tiendas. Mismo alcance que `products-stock`. Respuesta: array de `InventoryItem` con warehouse.store. |
 

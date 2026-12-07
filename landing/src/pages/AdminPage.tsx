@@ -44,6 +44,7 @@ import { useRolesQuery } from "@/hooks/queries/useRoles";
 import { useCategoriesQuery } from "@/hooks/queries/useCategories";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateStockQueries } from "@/lib/stockCaches";
+import { stockChangedInfo } from "@/lib/stockEdits";
 import { isValidEmail, isValidPhone } from "@/lib/validation";
 import { warehouseTypeLabel, warehouseTypeBadgeColor, warehouseOptionLabel } from "@/lib/warehouse";
 
@@ -1350,12 +1351,20 @@ function TabInventario() {
     const qty = parseInt(editQty);
     if (isNaN(qty) || qty < 0) { toast.error("Cantidad inválida"); return; }
     try {
-      await updateInventory(item.product_id, item.warehouse_id, { quantity: qty });
+      // `expected` = lo que la lista mostraba: esta lista no se recarga sola,
+      // así que el servidor rechaza el guardado si el stock ya es otro.
+      await updateInventory(item.product_id, item.warehouse_id, { quantity: qty, expected: item.quantity });
       toast.success("Stock actualizado");
       setEditing(null);
       void load();
       void invalidateStockQueries(queryClient);
-    } catch {
+    } catch (err: unknown) {
+      if (stockChangedInfo(err)) {
+        toast.error((err as { message?: string }).message ?? "El stock cambió; vuelve a intentar", { duration: 12000 });
+        setEditing(null);
+        void load();
+        return;
+      }
       toast.error("Error al actualizar stock");
     }
   };

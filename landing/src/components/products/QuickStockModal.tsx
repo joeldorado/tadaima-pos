@@ -6,6 +6,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { getInventory, updateInventory, getMangaInventory, updateMangaInventory, getWarehouses, moveInventory } from "@tadaima/api";
 import type { Warehouse, InventoryItem, MangaInventoryItem } from "@tadaima/api";
 import { queryKeys } from "@/lib/queryKeys";
+import { invalidateStockQueries } from "@/lib/stockCaches";
+import { stockChangedInfo } from "@/lib/stockEdits";
 import { useAuth } from "@tadaima/auth";
 import { isAdmin as isAdminRole } from "@/lib/permisos";
 import { warehouseTypeLabel } from "@/lib/warehouse";
@@ -55,6 +57,9 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
   // Mapa warehouseId → qty (string para permitir edición vacía)
   const [stock, setStock]       = useState<Record<number, string>>({});
   const [initial, setInitial]   = useState<Record<number, number>>({});
+  // Se incrementa para volver a pedir el inventario (el servidor rechazó un
+  // stock que ya había cambiado, 2026-12-07).
+  const [reload, setReload]     = useState(0);
   // Tienda activa del modal (en el header). Gerente: la suya, fija. Admin:
   // dropdown — el modal se scopea a esa tienda (rows, agregar y mover).
   const [headerStoreId, setHeaderStoreId] = useState<number | null>(null);
@@ -100,7 +105,7 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
       }
     })();
     return () => { cancelled = true; };
-  }, [productId]);
+  }, [productId, reload]);
 
   // Tiendas disponibles en el header: gerente → solo la suya; admin → todas las
   // que tengan almacenes. El modal entero se scopea a `headerStoreId`.
@@ -195,7 +200,9 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
 
   // Diff y guardar todos los cambios.
   const handleSave = async () => {
-    const diffs: Array<{ whId: number; qty: number }> = [];
+    // `expected` = lo que el modal cargó: si el stock real ya es otro, el
+    // servidor rechaza el guardado en vez de pisarlo (lib/stockEdits).
+    const diffs: Array<{ whId: number; qty: number; expected: number }> = [];
     // Cambios en asignadas
     for (const [whIdStr, qtyStr] of Object.entries(stock)) {
       const whId = Number(whIdStr);
@@ -204,12 +211,12 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
         toast.error(`Cantidad inválida para "${warehouseLabel(whId)}"`);
         return;
       }
-      if ((initial[whId] ?? 0) !== qty) diffs.push({ whId, qty });
+      if ((initial[whId] ?? 0) !== qty) diffs.push({ whId, qty, expected: initial[whId] ?? 0 });
     }
     // Tiendas que estaban en initial pero ya no están en stock = puestas a 0
     for (const whIdStr of Object.keys(initial)) {
       const whId = Number(whIdStr);
-      if (!(whId in stock)) diffs.push({ whId, qty: 0 });
+      if (!(whId in stock)) diffs.push({ whId, qty: 0, expected: initial[whId] ?? 0 });
     }
 
     if (diffs.length === 0) {
@@ -225,8 +232,8 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
           // el body; pasarle { quantity } mandaba { quantity: { quantity: n } }
           // y el server respondía 422 "debe ser un entero" — el botón «Stock»
           // de un tomo nunca guardaba (2026-10-12).
-          ? updateMangaInventory(productId, d.whId, d.qty)
-          : updateInventory(productId, d.whId, { quantity: d.qty })
+          ? updateMangaInventory(productId, d.whId, d.qty, d.expected)
+          : updateInventory(productId, d.whId, { quantity: d.qty, expected: d.expected })
       ));
       toast.success(`Stock actualizado en ${diffs.length} almacén${diffs.length === 1 ? "" : "es"}`);
       // products.all incluye los contadores de /products/stats: sin esto, tras
@@ -238,7 +245,13 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
       onClose();
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message ?? "Error al guardar inventario";
-      toast.error(msg);
+      toast.error(msg, stockChangedInfo(err) ? { duration: 12000 } : undefined);
+      // El stock cambió mientras el modal estaba abierto: se recarga para que
+      // muestre lo que hay de verdad (y lo que sí se alcanzó a guardar).
+      if (stockChangedInfo(err)) {
+        setReload(n => n + 1);
+        void invalidateStockQueries(queryClient);
+      }
     } finally {
       setSaving(false);
     }

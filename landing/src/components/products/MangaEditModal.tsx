@@ -11,6 +11,7 @@ import { useAuth } from '@tadaima/auth'
 import { isAdmin as isAdminRole } from '@/lib/permisos'
 import { CategoryMultiPicker } from '@/components/products/CategoryMultiPicker'
 import { DeleteProductModal } from '@/components/products/DeleteProductModal'
+import { stockChangedInfo, stockEditsFromRecord } from '@/lib/stockEdits'
 import { generateBarcode } from '@/lib/barcode'
 import { PRICE_FORM_LABELS } from '@/lib/priceLevels'
 import { costFromMargin, initialMarginInput, marginPayload, parseMarginPct } from '@/lib/mangaMargin'
@@ -126,6 +127,12 @@ export function MangaEditModal({
   const [inventory,     setInventory]     = useState<MangaInventoryItem[]>([])
   const [invLoading,    setInvLoading]    = useState(false)
   const [quantities,    setQuantities]    = useState<Record<number, string>>({})
+  // Lo que había al cargar: al guardar solo viaja el almacén que cambió, con
+  // este número como `expected` (lib/stockEdits, 2026-12-07).
+  const [initialQuantities, setInitialQuantities] = useState<Record<number, string>>({})
+  // Se incrementa para volver a pedir el inventario (el servidor rechazó un
+  // stock que ya había cambiado).
+  const [invReload, setInvReload] = useState(0)
   // Lista completa de warehouses para el selector "Agregar tienda" del tab
   // Inventario. Filtrado por restrictedStoreId cuando no es admin.
   const [allWarehouses, setAllWarehouses] = useState<Warehouse[]>([])
@@ -151,6 +158,7 @@ export function MangaEditModal({
         const init: Record<number, string> = {}
         allowedInventory.forEach(i => { init[i.warehouse_id] = String(i.quantity) })
         setQuantities(init)
+        setInitialQuantities(init)
 
         // Warehouses disponibles para "Agregar": admin todas, no-admin solo
         // las que pertenezcan a su tienda asignada.
@@ -160,7 +168,7 @@ export function MangaEditModal({
         setAllWarehouses(allowedWarehouses)
       })
       .finally(() => setInvLoading(false))
-  }, [manga.id, restrictedStoreId])
+  }, [manga.id, restrictedStoreId, invReload])
 
   // Warehouses que NO están aún en el inventario del manga — opciones del selector "Agregar".
   const availableWarehousesToAdd = allWarehouses
@@ -222,21 +230,25 @@ export function MangaEditModal({
         await uploadMangaImage(manga.id, imageFile).catch(() => {})
       }
 
-      // Save inventory changes
+      // Inventario: solo los almacenes que el usuario cambió, cada uno con lo
+      // que la pantalla veía. Antes viajaban todos en cada guardado y cambiar
+      // el precio pisaba una venta o un traslado recibido mientras tanto.
+      const stockEdits = stockEditsFromRecord(initialQuantities, quantities)
       await Promise.all(
-        Object.entries(quantities).map(([wid, qty]) =>
-          updateMangaInventory(manga.id, Number(wid), parseInt(qty) || 0)
-        )
+        stockEdits.map(edit => updateMangaInventory(manga.id, edit.warehouseId, edit.quantity, edit.expected))
       )
 
       onSuccess(updated)
     } catch (err: unknown) {
       const msg = (err as { message?: string })?.message ?? 'No se pudo guardar.'
       setError(msg)
+      // El stock cambió mientras el modal estaba abierto: se recarga para que
+      // los campos muestren lo que hay de verdad.
+      if (stockChangedInfo(err)) setInvReload(n => n + 1)
     } finally {
       setSaving(false)
     }
-  }, [nombre, categoryIds, volNum, editorial, isbn, genero, precioPublico, margenPct, active, prices, quantities, imageFile, manga.id, nombreOk, precioOk, onSuccess])
+  }, [nombre, categoryIds, volNum, editorial, isbn, genero, precioPublico, margenPct, active, prices, quantities, initialQuantities, imageFile, manga.id, nombreOk, precioOk, onSuccess])
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (

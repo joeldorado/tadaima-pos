@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\StockChangedException;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\MangaInventoryResource;
 use App\Models\Inventory;
@@ -53,7 +54,11 @@ class MangaInventoryController extends Controller
      */
     public function update(Request $request, int $mangaId, int $warehouseId): JsonResponse
     {
-        $request->validate(['quantity' => ['required', 'integer', 'min:0']]);
+        $request->validate([
+            'quantity' => ['required', 'integer', 'min:0'],
+            // Stock que mostraba la pantalla (opcional): ver StockAdjustmentService.
+            'expected' => ['nullable', 'numeric'],
+        ]);
 
         // Guard cross-tienda: gerente/cajero solo ajustan bodegas de SU tienda.
         $warehouse = Warehouse::find($warehouseId);
@@ -76,12 +81,17 @@ class MangaInventoryController extends Controller
         // Misma rutina que PUT /inventory: movimiento `ajuste` + log
         // `inventory.adjusted` cuando la cantidad cambia (2026-10-29: antes el
         // stock de tomos no dejaba rastro).
-        $result = (new StockAdjustmentService())->setAbsolute(
-            productId: $mangaId,
-            warehouseId: $warehouseId,
-            newQty: (float) $request->quantity,
-            userId: (int) $request->user()->id,
-        );
+        try {
+            $result = (new StockAdjustmentService())->setAbsolute(
+                productId: $mangaId,
+                warehouseId: $warehouseId,
+                newQty: (float) $request->quantity,
+                userId: (int) $request->user()->id,
+                expected: $request->filled('expected') ? (float) $request->expected : null,
+            );
+        } catch (StockChangedException $e) {
+            return $this->error($e->getMessage(), 422, $e->errors());
+        }
 
         $item = $result['inventory']->load('warehouse');
 
