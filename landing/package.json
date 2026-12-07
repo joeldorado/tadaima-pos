@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "type-check": "tsc --noEmit -p tsconfig.app.json",
+    "check:names": "node scripts/check-names.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },
