@@ -18,6 +18,10 @@ export interface Transfer {
   user_id: number
   status: 'pending' | 'completed' | 'cancelled'
   notes: string | null
+  /** Cuándo salieron las piezas de la tienda origen. null = traslado anterior a «en tránsito». */
+  stock_out_at?: string | null
+  /** Pendiente y sus piezas ya salieron del origen (2026-12-07). */
+  in_transit?: boolean
   from_warehouse: { id: number; name: string; store_id?: number } | null
   to_warehouse: { id: number; name: string; store_id?: number } | null
   user: { id: number; name: string } | null

@@ -26,6 +26,10 @@ import { TransferDetailModal } from "@/components/transfers/TransferDetailModal"
 import { draftKeyFor, useFormDraft } from "@/hooks/useFormDraft";
 import { receiveConfirmMessage } from "@/lib/transferAlerts";
 import {
+  canCancelTransfer as canCancel, cancelConfirmMessage, cancelledMessage, createdMessage, isInTransit,
+  willLeaveOriginOnCreate,
+} from "@/lib/transferTransit";
+import {
   isEmptyTransferDraft, sanitizeTransferDraft, transferDraftButtonLabel,
   TRANSFER_DRAFT_KEY, TRANSFER_DRAFT_VERSION,
   type DraftItem, type TransferDraft,
@@ -110,9 +114,11 @@ export function TransfersPage() {
   // Flujo de negocio 2026-06-11:
   // - Solo admin y gerente pueden usar esta pantalla.
   // - Gerente puede solicitar viendo stock de TODAS las tiendas.
-  // - RECIBE (completa, mueve stock) el gerente de la tienda DESTINO o admin
+  // - RECIBE (completa) el gerente de la tienda DESTINO o admin
   //   (Joel 2026-09-30: antes era el origen y quien recibía no tenía botón).
-  // - Cancela admin o el gerente que creó la solicitud.
+  // - Cancela admin, el gerente que creó la solicitud o el de la tienda origen.
+  // - «En tránsito» (2026-12-07): al crear, las piezas salen del origen; entran
+  //   al destino al recibir y regresan al origen al cancelar. lib/transferTransit.ts.
   const isAdminUser = isAdminRole(user?.roles ?? []);
   const isManagerUser = isManagerRole(user?.roles ?? []);
   const currentUserId = user?.id ?? null;
@@ -131,10 +137,13 @@ export function TransfersPage() {
   const isOutgoingFromMe = (transfer: Transfer) =>
     transfer.status === "pending" && !!user?.store_id && transfer.from_warehouse?.store_id === user.store_id
     && transfer.to_warehouse?.store_id !== user.store_id;
-  const canCancelTransfer = (transfer: Transfer) => {
-    if (isAdminUser) return true;
-    return isManagerUser && currentUserId !== null && transfer.user_id === currentUserId;
+  const transferActor = {
+    isAdmin: isAdminUser,
+    isManager: isManagerUser,
+    userId: currentUserId,
+    storeId: user?.store_id ?? null,
   };
+  const canCancelTransfer = (transfer: Transfer) => canCancel(transfer, transferActor);
   const transfersQuery = useTransfersQuery({ per_page: 100 });
   const warehousesQuery = useWarehousesQuery({ active: true });
   const transfers: Transfer[] = transfersQuery.data?.data ?? [];
@@ -555,7 +564,9 @@ export function TransfersPage() {
       }
 
       void invalidateTransfers();
-      toast.success(transferMode === "complete" ? "Transferencia completada" : "Transferencia creada");
+      toast.success(transferMode === "complete"
+        ? "Transferencia completada"
+        : createdMessage(createdTransfer));
       setIsModalOpen(false);
       resetModal();
     } catch (err: unknown) {
@@ -565,7 +576,7 @@ export function TransfersPage() {
       const detail = reason ? { description: reason } : {};
       if (createdTransfer) {
         void invalidateTransfers();
-        toast.error("La transferencia se creó, pero no se pudo completar automáticamente", detail);
+        toast.error("La transferencia se creó (búscala en la lista y da «Recibir»), pero no se pudo completar automáticamente", detail);
       } else {
         toast.error(transferMode === "complete" ? "Error al completar transferencia" : "Error al crear transferencia", detail);
       }
@@ -589,7 +600,7 @@ export function TransfersPage() {
       const increases = await getTransferReceivePreview(id)
         .then(preview => preview.manual_increases)
         .catch(() => []);
-      // El stock se mueve al confirmar: solo cuando la mercancía ya llegó.
+      // Las piezas entran al destino al confirmar: solo cuando la mercancía ya llegó.
       const question = receiveConfirmMessage({
         transferId: id,
         destinationName: trf?.to_warehouse?.name ?? "la tienda destino",
@@ -612,17 +623,19 @@ export function TransfersPage() {
     const transfer = transfers.find(item => item.id === id);
     const allowed = transfer ? canCancelTransfer(transfer) : false;
     if (!allowed) {
-      toast.error("Solo Admin o el gerente creador pueden cancelar esta transferencia");
+      toast.error("Solo Admin, el gerente que lo creó o el de la tienda origen pueden cancelar esta transferencia");
       return false;
     }
+    // Cancelar regresa las piezas al origen: se pregunta antes (2026-12-07).
+    if (!transfer || !window.confirm(cancelConfirmMessage(transfer))) return false;
     setActionLoading(prev => ({ ...prev, [id]: true }));
     try {
       await cancelTransfer(id);
       void invalidateTransfers();
-      toast.success("Transferencia cancelada");
+      toast.success(cancelledMessage(transfer));
       return true;
-    } catch {
-      toast.error("Error al cancelar transferencia");
+    } catch (err: unknown) {
+      toast.error(errorMessage(err, "Error al cancelar transferencia"));
       return false;
     } finally {
       setActionLoading(prev => ({ ...prev, [id]: false }));
@@ -808,7 +821,7 @@ export function TransfersPage() {
                 <p className="text-xs font-black uppercase tracking-widest text-white/20">Sin transferencias</p>
               </div>
             ) : filteredTransfers.map(trf => {
-              const s = getStatusInfo(trf.status);
+              const s = getStatusInfo(trf);
               const StatusIcon = s.icon;
               const busy = actionLoading[trf.id] ?? false;
               return (
@@ -834,7 +847,9 @@ export function TransfersPage() {
                         </div>
                       )}
                       {isOutgoingFromMe(trf) && (
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">Enviado · esperando recepción</p>
+                        <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">
+                          {isInTransit(trf) ? "Ya salió de tu inventario · esperando recepción" : "Enviado · esperando recepción"}
+                        </p>
                       )}
                     </div>
 
@@ -1075,6 +1090,13 @@ export function TransfersPage() {
                     {isAdminUser && transferMode === "complete" && (
                       <span className="text-[10px] font-bold" style={{ color: T.softText }}>
                         Mueve el stock ya; la tienda destino no tendrá que recibir.
+                      </span>
+                    )}
+                    {transferMode === "pending" && fromStoreId != null && (
+                      <span className="text-[10px] font-bold" style={{ color: T.softText }}>
+                        {willLeaveOriginOnCreate(transferActor, fromStoreId)
+                          ? "Al crearlo las piezas salen de la tienda origen; entran al destino al dar «Recibir»."
+                          : "Es una solicitud a otra tienda: sus piezas no se mueven hasta que se reciba."}
                       </span>
                     )}
                     {(items.length > 0 || notes.trim() !== "") && (

@@ -56,6 +56,8 @@ export function movementLabel(type: string, reference: string | null, delta: num
   const ref = (reference ?? "").toUpperCase();
   if (type === "transferencia") {
     if (ref.startsWith("PAQ-")) return delta >= 0 ? "Paquete: entra" : "Paquete: sale";
+    // Traslado cancelado (2026-12-07): las piezas en tránsito regresan al origen.
+    if (ref.startsWith("TRASLADO-") && ref.endsWith("-CANCELADO")) return "Traslado cancelado (regresa)";
     if (ref.startsWith("TRASLADO-")) return delta >= 0 ? "Traslado recibido" : "Traslado enviado";
     if (ref.startsWith("MOV-")) return delta >= 0 ? "Llegó de otro almacén" : "Pasó a otro almacén";
   }

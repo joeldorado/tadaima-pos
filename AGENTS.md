@@ -277,9 +277,8 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     en 0 y dejaba guardar; si la carga falla lo dice, con «Reintentar», y guardar no cambia stock), espera a
     que el stock se guarde antes de decir «actualizado» y, si un almacén falla, deja el modal abierto con el
     número real y avisa cuál fue.
-  - Lo que sigue igual (uso, no falla): un traslado mueve stock hasta que la otra tienda da «Recibir»; sumar
-    a mano lo que llegó y luego recibir el traslado lo cuenta doble. «En tránsito» al crear el traslado y un
-    botón «Entrada» que sume son ideas pendientes (decisión de Pier).
+  - Lo que sigue igual (uso, no falla): sumar a mano lo que llegó y luego recibir el traslado lo cuenta
+    doble (hay aviso, ver abajo). Un botón «Entrada» que sume es idea pendiente (decisión de Pier).
 - **Avisos contra el doble conteo de un traslado (2026-12-07, pedido de Joel):** son avisos, **no candados**
   (a veces sí llega mercancía aparte del traslado). El servidor solo lee; `complete` y el guardado de stock
   no revisan nada de esto.
@@ -294,6 +293,28 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   - Lógica pura y textos en `landing/src/lib/transferAlerts.ts` (con tests); servidor en
     `App\Services\TransferAlertService`. Si la consulta del aviso falla, no hay aviso y todo sigue igual.
     Administración → Inventario y la app móvil no tienen el aviso.
+- **Traslado «en tránsito» (2026-12-07, pedido de la tienda, OK de Joel):** al **crear** el traslado las
+  piezas salen de la tienda origen (piso primero, luego bodega) y ya no se venden ahí; entran al destino al
+  dar «Recibir». Antes todo se movía hasta «Recibir» y el origen seguía vendiendo piezas que ya iban en camino.
+  - **Solo salen al crear si lo crea el admin o el gerente de la tienda ORIGEN** (`TransferController::store`).
+    Una solicitud hecha desde otra tienda (la B le pide a la A) no le quita stock a nadie: queda «Pendiente»
+    y todo se mueve al recibir, como antes. Si no, un gerente dejaría sin stock vendible a otra tienda con
+    solo pedirle un traslado. No lo abras a cualquier gerente sin hablarlo con Joel.
+  - **Crear:** sin stock suficiente en el origen → 422 con los productos que faltan y no se crea nada. De qué
+    almacén salió cada renglón queda en `transfer_item_sources`.
+  - **Recibir:** solo mete al destino; ya no depende del stock que quede en el origen.
+  - **Cancelar:** regresa cada pieza al almacén de donde salió (movimiento con referencia
+    `TRASLADO-{id}-CANCELADO`). Cancela el admin, el gerente que lo creó y, desde este cambio, el gerente de
+    la tienda ORIGEN (son sus piezas las apartadas). La web pregunta antes de cancelar.
+  - **Solicitudes y traslados pendientes de antes** (`transfers.stock_out_at` NULL): todo se mueve al
+    recibir y cancelar no toca stock. No hay backfill a propósito. La pantalla los muestra «Pendiente»; los
+    que ya sacaron el stock, «En tránsito» (`in_transit` del Resource).
+  - Las piezas en tránsito no están en ningún almacén: no salen en existencias de ninguna tienda hasta que
+    se reciben. Se ven en Traslados y en el Historial del producto («Traslado enviado»).
+  - Servidor: `TransferService` (consultas por lote: un traslado trae 70+ productos y cada consulta es un
+    viaje, regla 12). Pantalla: `landing/src/lib/transferTransit.ts` (puro, con tests). La app móvil usa los
+    mismos endpoints, así que también saca el stock al crear; aún dice «Pendiente» y no enseña «Cancelar» al
+    gerente de la tienda origen (repo aparte).
 
 - **Historial de stock por producto (2026-11-19, pedido de Tadaima Tijuana):** botón «Historial» en el
   detalle de producto/tomo (Productos) y en el producto elegido de Existencias por Tienda. Muestra cada

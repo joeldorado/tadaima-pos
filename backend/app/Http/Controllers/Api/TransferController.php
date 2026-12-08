@@ -110,7 +110,12 @@ class TransferController extends Controller
 
     /**
      * POST /transfers
-     * Crea el traslado en estado pending (sin mover inventario aún).
+     * Crea el traslado en estado pending. Si lo crea el admin o el gerente de
+     * la tienda ORIGEN, SACA las piezas de esa tienda («en tránsito»,
+     * 2026-12-07): ya no se venden ahí y entran al destino al dar «Recibir»;
+     * sin stock suficiente → 422 y no se crea nada. Si lo pide un gerente de
+     * otra tienda queda como solicitud: no le quita stock al origen y todo se
+     * mueve al recibir, como antes.
      *
      * Body:
      * {
@@ -124,8 +129,8 @@ class TransferController extends Controller
         // - Solo admin y gerente crean traslados (cajero fuera).
         // - El gerente SOLICITA viendo stock de todas las tiendas: puede usar
         //   cualquier bodega ORIGEN, pero su tienda debe ser origen o destino
-        //   (típico: pedir stock de otra sucursal hacia la suya). Solo admin
-        //   completa el traslado, así que la solicitud queda pending.
+        //   (típico: pedir stock de otra sucursal hacia la suya). La solicitud
+        //   queda pending hasta que alguien dé «Recibir».
         $user = $request->user();
         if (! $this->isAdminUser($user)) {
             if (! $this->isManagerUser($user)) {
@@ -133,11 +138,19 @@ class TransferController extends Controller
             }
         }
 
+        // Solo quien manda en el stock del origen lo saca al crear: el admin o
+        // el gerente de esa tienda. Si no, un gerente dejaría sin stock a otra
+        // tienda con solo pedirle un traslado.
+        $originStoreId = Warehouse::whereKey($request->integer('from_warehouse_id'))->value('store_id');
+        $inTransit = $this->isAdminUser($user)
+            || ($user->store_id !== null && $originStoreId !== null && (int) $user->store_id === (int) $originStoreId);
+
         try {
             $transfer = $this->service->create(
                 data:      $request->only(['from_warehouse_id', 'to_warehouse_id', 'notes']),
                 itemsData: $request->input('items'),
                 userId:    $request->user()->id,
+                inTransit: $inTransit,
             );
         } catch (\DomainException $e) {
             return $this->error($e->getMessage(), 422);
@@ -221,8 +234,9 @@ class TransferController extends Controller
 
     /**
      * PUT /transfers/{transfer}/complete — "Recibir".
-     * Ejecuta el traslado: mueve inventario de bodega origen a destino.
-     * Falla si algún producto no tiene stock suficiente en origen.
+     * Mete las piezas al almacén destino (del origen salieron al crearlo). Un
+     * traslado anterior a «en tránsito» (`stock_out_at` NULL) las descuenta del
+     * origen en este momento y falla si ya no alcanza el stock.
      *
      * Quién puede completar (2026-10-26): admin siempre; el gerente que creó el
      * traslado; o el gerente de la tienda ORIGEN o DESTINO.
@@ -248,7 +262,12 @@ class TransferController extends Controller
 
     /**
      * PUT /transfers/{transfer}/cancel
-     * Cancela el traslado (solo si está pending).
+     * Cancela el traslado (solo si está pending). Las piezas «en tránsito»
+     * regresan al almacén de la tienda origen de donde salieron.
+     *
+     * Quién cancela: admin, el gerente que creó la solicitud y, desde
+     * 2026-12-07, el gerente de la tienda ORIGEN (son sus piezas las que
+     * quedaron apartadas; antes solo el creador).
      */
     public function cancel(Transfer $transfer): JsonResponse
     {
@@ -258,15 +277,16 @@ class TransferController extends Controller
             return $this->error('No tienes acceso a este traslado.', 403);
         }
 
-        // Flujo 2026-06-11: cancela admin o el gerente que CREÓ la solicitud.
-        $isCreatorManager = $this->isManagerUser($user)
-            && (int) $transfer->user_id === (int) ($user?->id ?? 0);
-        if (! $this->isAdminUser($user) && ! $isCreatorManager) {
-            return $this->error('Solo admin o el gerente creador pueden cancelar este traslado.', 403);
+        $isManager = $this->isManagerUser($user);
+        $isCreatorManager = $isManager && (int) $transfer->user_id === (int) ($user?->id ?? 0);
+        $isOriginManager = $isManager && $user?->store_id !== null
+            && (int) ($transfer->fromWarehouse?->store_id ?? 0) === (int) $user->store_id;
+        if (! $this->isAdminUser($user) && ! $isCreatorManager && ! $isOriginManager) {
+            return $this->error('Solo admin, el gerente que lo creó o el de la tienda origen pueden cancelar este traslado.', 403);
         }
 
         try {
-            $transfer = $this->service->cancel($transfer);
+            $transfer = $this->service->cancel($transfer, $user->id);
         } catch (\DomainException $e) {
             return $this->error($e->getMessage(), 422);
         }
