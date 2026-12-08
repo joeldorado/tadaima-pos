@@ -45,11 +45,17 @@ export interface PaymentSummary {
   hasUsd: boolean;
 }
 
+/** Un pago, con lo único que el resumen lee (sirve para ventas y para preventas). */
+export interface PaymentLike {
+  amount?: number | null;
+  payment_method?: { name: string } | null;
+}
+
 /** Shape mínimo que necesita el resumen — compatible con SaleDetail. */
 export type SaleLikeForPayment = Pick<
   SaleDetail,
-  "payments" | "cash_received_usd" | "exchange_rate" | "cash_received" | "change_amount"
->;
+  "cash_received_usd" | "exchange_rate" | "cash_received" | "change_amount"
+> & { payments?: ReadonlyArray<PaymentLike> | null };
 
 export function buildPaymentSummary(sale: SaleLikeForPayment): PaymentSummary {
   const payments = sale.payments ?? [];
@@ -83,4 +89,49 @@ export function buildPaymentSummary(sale: SaleLikeForPayment): PaymentSummary {
     change,
     hasUsd: usd > 0,
   };
+}
+
+/** Efectivo de un registro de cobro: una venta o un pago de preventa. */
+export type CashRecord = Partial<
+  Pick<SaleDetail, "cash_received_usd" | "exchange_rate" | "cash_received" | "change_amount">
+>;
+
+const num = (v: unknown): number => Number(v ?? 0) || 0;
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/**
+ * Junta el efectivo de varios registros (2026-12-07, dólares en preventas). Los
+ * dólares de un ticket se guardan en UN registro (la venta, la liquidación o el
+ * anticipo), pero un folio puede traer varios cobros con dólares de días
+ * distintos: se suman y el TC es el promedio ponderado, así `usd × TC` da
+ * exactamente los pesos que valían. Sin efectivo registrado, todo en null.
+ */
+export function combineCash(records: ReadonlyArray<CashRecord | null | undefined>): Required<CashRecord> {
+  const present = records.filter((r): r is CashRecord => r != null);
+  const usd = round2(present.reduce((s, r) => s + num(r.cash_received_usd), 0));
+  const usdMxn = present.reduce((s, r) => s + num(r.cash_received_usd) * num(r.exchange_rate), 0);
+  const withReceived = present.filter((r) => r.cash_received != null);
+  const withChange = present.filter((r) => r.change_amount != null);
+  return {
+    cash_received_usd: usd > 0 ? usd : null,
+    exchange_rate: usd > 0 && usdMxn > 0 ? usdMxn / usd : null,
+    cash_received: withReceived.length > 0 ? round2(withReceived.reduce((s, r) => s + num(r.cash_received), 0)) : null,
+    change_amount: withChange.length > 0 ? round2(withChange.reduce((s, r) => s + num(r.change_amount), 0)) : null,
+  };
+}
+
+/**
+ * «Cómo se pagó» de un folio en el Historial de Caja: sus pagos (anticipo y
+ * liquidaciones) más los de la venta que se cobró con él en la misma mesa, con
+ * los dólares, el efectivo recibido y el cambio de todos.
+ */
+export function buildPresalePaymentSummary(
+  order: { payments?: ReadonlyArray<PaymentLike & CashRecord> | null },
+  pairedSale?: SaleLikeForPayment | null,
+): PaymentSummary {
+  const own = order.payments ?? [];
+  return buildPaymentSummary({
+    payments: [...own, ...(pairedSale?.payments ?? [])],
+    ...combineCash([...own, pairedSale]),
+  });
 }

@@ -12,6 +12,7 @@
  */
 import { MIXED_CHECKOUT_FOLIO_CODES } from "@tadaima/api";
 import type {
+  CashReceivedInput,
   MixedCheckoutInput,
   SaleDirectItem,
   SaleLineDiscountInput,
@@ -166,7 +167,7 @@ export interface MixedCheckoutBuildInput<L extends CheckoutCartLine> extends Sal
    * folio y preventa nueva: el monto capturado se reparte entre los bloques
    * (`splitTablePayment`).
    */
-  mixto?: Omit<Extract<TablePayment, { kind: "mixto" }>, "kind"> | undefined;
+  mixto?: MixtoPayment | undefined;
   cash: {
     /** Pesos entregados. */
     received: number;
@@ -193,6 +194,96 @@ export interface MixedCheckoutBuild<L extends CheckoutCartLine> {
   };
   /** Efectivo del ticket en pesos (incluye dólares × TC) y su cambio. */
   cash: { received: number; receivedUsd: number; change: number };
+}
+
+// ─── Efectivo del ticket: dólares + pesos (2026-12-07) ───────────────────────
+
+type MixtoPayment = Omit<Extract<TablePayment, { kind: "mixto" }>, "kind">;
+
+export interface TicketCashInput {
+  /** Método de todo el ticket (un solo método). En Mixto no cuenta. */
+  paymentMethodId: number;
+  mixto?: MixtoPayment | undefined;
+  /** Lo que se cobra hoy en todo el ticket. */
+  total: number;
+  cash: { received: number; receivedUsd: number; exchangeRate: number };
+}
+
+export interface TicketCash {
+  /** Efectivo entregado en pesos (dólares × TC incluidos). */
+  received: number;
+  /** Dólares físicos que entraron al cajón. */
+  receivedUsd: number;
+  change: number;
+  /** Lo que viaja al servidor en el bloque que guarda el efectivo (vacío si no hay). */
+  fields: CashReceivedInput;
+}
+
+/**
+ * Efectivo que entregó el cliente en el ticket. Los dólares solo cuentan con
+ * Efectivo de un solo método: en Mixto el corte no sabría qué parte llegó en
+ * dólares, y un cobro con Tarjeta o Transferencia no deja billetes (antes unos
+ * dólares aplicados y luego el cambio a Tarjeta viajaban igual).
+ */
+export function ticketCash(input: TicketCashInput): TicketCash {
+  const { mixto } = input;
+  const cashSingle = !mixto && input.paymentMethodId === MIX_METHOD_IDS.Efectivo;
+  const mixtoCash = mixto != null && mixto.rest.methodId === MIX_METHOD_IDS.Efectivo;
+
+  const receivedUsd = cashSingle ? round2(Math.max(0, input.cash.receivedUsd)) : 0;
+  const pesos = cashSingle || mixtoCash ? Math.max(0, input.cash.received) : 0;
+  const received = round2(pesos + receivedUsd * input.cash.exchangeRate);
+  // En Mixto el efectivo solo cubre su parte: el resto (lo capturado nunca es efectivo).
+  const cashDue = mixto
+    ? mixtoCash ? round2(Math.max(0, input.total - mixto.capturedAmount)) : 0
+    : cashSingle ? input.total : 0;
+  const change = received > cashDue ? round2(received - cashDue) : 0;
+
+  return {
+    received,
+    receivedUsd,
+    change,
+    fields: {
+      ...(receivedUsd > 0 ? { cash_received_usd: receivedUsd, exchange_rate: input.cash.exchangeRate } : {}),
+      ...(received > 0 ? { cash_received: received, change_amount: change } : {}),
+    },
+  };
+}
+
+/**
+ * Solo los datos del efectivo de un bloque del cobro (los que guardan dólares,
+ * TC, recibido y cambio), para reenviarlos a otro endpoint: la preventa sola va
+ * por `POST /pre-sale-orders`, no por el cobro mixto.
+ */
+export function cashFieldsOf(block: CashReceivedInput | null | undefined): CashReceivedInput {
+  if (!block) return {};
+  return {
+    ...(block.cash_received_usd != null ? { cash_received_usd: block.cash_received_usd } : {}),
+    ...(block.exchange_rate != null ? { exchange_rate: block.exchange_rate } : {}),
+    ...(block.cash_received != null ? { cash_received: block.cash_received } : {}),
+    ...(block.change_amount != null ? { change_amount: block.change_amount } : {}),
+  };
+}
+
+export type TicketCashBlock = "sale" | "liquidation" | "new_order";
+
+/**
+ * Bloque del cobro que guarda el efectivo del ticket. Los dólares son del
+ * TICKET: van en UN registro para que el corte los cuente una sola vez. La venta
+ * si la mesa la tiene (como siempre); si no, la liquidación del folio; si no, el
+ * anticipo de la preventa nueva. En Mixto sin venta, ninguno.
+ */
+export function ticketCashBlock(args: {
+  hasSale: boolean;
+  folio: number;
+  newDeposit: number;
+  mixto: boolean;
+}): TicketCashBlock | null {
+  if (args.hasSale) return "sale";
+  if (args.mixto) return null;
+  if (args.folio > 0) return "liquidation";
+  if (args.newDeposit > 0) return "new_order";
+  return null;
 }
 
 /**
@@ -253,14 +344,10 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
     : { kind: "single", paymentMethodId: input.paymentMethodId, terminalId: input.terminalId };
   const [folioRows = [], saleRows = [], newOrderRows = []] = splitTablePayment([folio, regularNet, newDeposit], tablePayment);
 
-  const receivedUsd = Math.max(0, input.cash.receivedUsd);
-  const received = round2(Math.max(0, input.cash.received) + receivedUsd * input.cash.exchangeRate);
-  // En Mixto el efectivo solo cubre su parte: el resto, si el resto es
-  // efectivo (lo capturado nunca lo es); si el par no lleva efectivo, nada.
-  const cashDue = input.mixto
-    ? input.mixto.rest.methodId === MIX_METHOD_IDS.Efectivo ? round2(Math.max(0, total - input.mixto.capturedAmount)) : 0
-    : total;
-  const change = received > cashDue ? round2(received - cashDue) : 0;
+  // Efectivo del ticket (dólares + pesos) y el bloque que lo guarda.
+  const cash = ticketCash({ paymentMethodId: input.paymentMethodId, mixto: input.mixto, total, cash: input.cash });
+  const cashBlock = ticketCashBlock({ hasSale: saleItems.length > 0, folio, newDeposit, mixto: input.mixto != null });
+  const cashFieldsFor = (block: TicketCashBlock): CashReceivedInput => (cashBlock === block ? cash.fields : {});
 
   const payload: MixedCheckoutInput = {
     store_id: input.storeId,
@@ -276,6 +363,7 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
             : { payment: { amount: folio, payment_method_id: folioRows[0]?.payment_method_id ?? input.paymentMethodId } }
           : {}),
         ...(itemDiscounts.length > 0 ? { item_discounts: itemDiscounts } : {}),
+        ...cashFieldsFor("liquidation"),
       },
     } : {}),
     ...(saleItems.length > 0 ? {
@@ -292,8 +380,7 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
         }],
         // Dólares físicos y TC usado (Historial, corte y reporte); efectivo
         // entregado y cambio de TODO el ticket, para el ticket y el detalle.
-        ...(receivedUsd > 0 ? { cash_received_usd: receivedUsd, exchange_rate: input.cash.exchangeRate } : {}),
-        ...(received > 0 ? { cash_received: received, change_amount: change } : {}),
+        ...cashFieldsFor("sale"),
       },
     } : {}),
     ...(newCatalog.length > 0 ? {
@@ -308,6 +395,7 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
             ? { payments: newOrderRows }
             : { advance_amount: newDeposit, payment_method_id: newOrderRows[0]?.payment_method_id ?? input.paymentMethodId }
           : {}),
+        ...cashFieldsFor("new_order"),
       },
     } : {}),
   };
@@ -317,7 +405,7 @@ export function buildMixedCheckout<L extends CheckoutCartLine>(input: MixedCheck
     parts,
     saleItems,
     amounts: { folio, regularNet, newDeposit, total },
-    cash: { received, receivedUsd, change },
+    cash: { received: cash.received, receivedUsd: cash.receivedUsd, change: cash.change },
   };
 }
 

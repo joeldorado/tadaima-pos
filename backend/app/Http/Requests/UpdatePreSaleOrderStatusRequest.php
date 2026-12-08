@@ -43,6 +43,8 @@ class UpdatePreSaleOrderStatusRequest extends FormRequest
             // Cobro en lista (2026-11-23, autorizado por Pier): Tarjeta con su
             // terminal o Mixto. Si viene, manda sobre `payment`.
             ...StorePreSaleOrderRequest::paymentListRules("{$prefix}payments"),
+            // Efectivo recibido: dólares + pesos y cambio (2026-12-07).
+            ...\App\Support\PresaleCash::rules($prefix),
             // Descuento manual por partida al liquidar (2026-11-16): el mismo de
             // una venta normal. Solo para partidas de esta entrega (item_ids);
             // el servidor calcula el monto y lo topa en lo que le falta a la pieza.

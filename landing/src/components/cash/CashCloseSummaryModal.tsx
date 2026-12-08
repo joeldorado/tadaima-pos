@@ -5,6 +5,7 @@ import { getCashSessionDetail } from "@tadaima/api";
 import type { CashSessionReport, CashSessionDetail, CashTicket } from "@tadaima/api";
 import { dispatchTicket } from "@/lib/ticketPrint";
 import { GIFT_COLOR } from "@/lib/giftLine";
+import { usdCashEntries, usdLabel } from "@/lib/cashUsdEntries";
 
 interface CashCloseSummaryModalProps {
   session: CashSessionReport;
@@ -55,9 +56,12 @@ function buildTicketsHtml(detail: CashSessionDetail | null): string {
       : "";
     return `<div class="row" style="font-weight:900; margin-top:4px"><span>#${t.id}${cancelled ? " CANCELADO" : ""}</span><span>${fmt(t.total)}</span></div>${items}<div class="row"><span>${pays}</span><span></span></div>${usdLine}`;
   }).join("");
-  const presale = detail.pre_sale_payments.map(p =>
-    `<div class="row"><span>${esc(p.folio)} · ${esc(p.method)}</span><span>+${fmt(p.amount)}</span></div>`
-  ).join("");
+  const presale = detail.pre_sale_payments.map(p => {
+    const usdLine = (p.cash_received_usd ?? 0) > 0
+      ? `<div class="row"><span>&nbsp;&nbsp;Dolares recibidos</span><span>${usdLabel(Number(p.cash_received_usd), p.exchange_rate)}</span></div>`
+      : "";
+    return `<div class="row"><span>${esc(p.folio)} · ${esc(p.method)}</span><span>+${fmt(p.amount)}</span></div>${usdLine}`;
+  }).join("");
   const movs = detail.movements.map(m =>
     `<div class="row"><span>${esc(m.description || m.type)}</span><span>${m.type === "salida" ? "-" : "+"}${fmt(m.amount)}</span></div>`
   ).join("");
@@ -343,7 +347,12 @@ export function CashCloseSummaryModal({ session: s, open, onClose }: CashCloseSu
                 <div style={{ padding: "10px 12px", background: "var(--td-card-bg)", border: "1px solid var(--td-card-border)", borderRadius: 12 }}>
                   <p style={{ margin: "0 0 6px", fontSize: 9, fontWeight: 900, color: "#F59E0B", textTransform: "uppercase", letterSpacing: "0.1em" }}>Preventa (anticipos / liquidaciones)</p>
                   {detail.pre_sale_payments.map(p => (
-                    <Row key={p.id} label={`${p.folio} · ${p.method}`} value={`+${fmt(p.amount)}`} valueColor="#F59E0B" />
+                    <Row
+                      key={p.id}
+                      label={`${p.folio} · ${p.method}${(p.cash_received_usd ?? 0) > 0 ? ` · ${usdLabel(Number(p.cash_received_usd), p.exchange_rate)}` : ""}`}
+                      value={`+${fmt(p.amount)}`}
+                      valueColor="#F59E0B"
+                    />
                   ))}
                 </div>
               )}
@@ -411,12 +420,13 @@ export function CashCloseSummaryModal({ session: s, open, onClose }: CashCloseSu
 
 /**
  * "Dólares recibidos" expandible (Joel 2026-07-30): el total en verde + un
- * dropdown con cada entrada USD por venta (hora · ticket · US$ @ TC). Las
+ * dropdown con cada entrada USD (hora · ticket o folio · US$ @ TC). Las
  * entradas salen del detalle del corte que el modal ya carga.
  */
 function UsdEntriesRow({ session: s, detail }: { session: CashSessionReport; detail: CashSessionDetail | null }) {
   const [expanded, setExpanded] = useState(false);
-  const entries = (detail?.tickets ?? []).filter(t => (t.cash_received_usd ?? 0) > 0);
+  // Ventas y, desde 2026-12-07, anticipos y liquidaciones de folio.
+  const entries = usdCashEntries(detail);
   return (
     <div>
       <button
@@ -436,13 +446,13 @@ function UsdEntriesRow({ session: s, detail }: { session: CashSessionReport; det
         <div style={{ margin: "6px 0 4px", padding: "8px 10px", background: "rgba(16,185,129,0.06)", border: "1px solid rgba(16,185,129,0.25)", borderRadius: 10, display: "flex", flexDirection: "column", gap: 3 }}>
           {entries.length === 0 ? (
             <span style={{ fontSize: 10, color: "var(--td-text-lo)" }}>Cargando entradas…</span>
-          ) : entries.map(t => (
-            <div key={t.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 10, fontWeight: 700, color: "var(--td-text-md)" }}>
+          ) : entries.map(e => (
+            <div key={e.key} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 10, fontWeight: 700, color: "var(--td-text-md)" }}>
               <span>
-                {t.sold_at ? new Date(t.sold_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" }) : "—"} · Ticket #{t.id}
+                {e.at ? new Date(e.at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" }) : "—"} · {e.label}
               </span>
               <span style={{ fontWeight: 900, color: "#10b981", flexShrink: 0 }}>
-                US${t.cash_received_usd}{t.exchange_rate ? ` @ ${t.exchange_rate}` : ""}
+                {usdLabel(e.usd, e.exchangeRate)}
               </span>
             </div>
           ))}

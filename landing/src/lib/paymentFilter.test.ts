@@ -87,4 +87,11 @@ describe("historialEntryMatchesPaymentFilter", () => {
     // Los dólares del par vienen de la venta emparejada.
     expect(historialEntryMatchesPaymentFilter(anticipoEfectivo, "dolares", sale([pay("Efectivo", 400)], 20))).toBe(true);
   });
+
+  it("preventa sola pagada con dólares: los trae su propio pago (2026-12-07)", () => {
+    const conDolares = presaleEntry([{ ...prePay("Efectivo", 500), cash_received_usd: 20, exchange_rate: 17.5 } as ReturnType<typeof prePay>]);
+    expect(historialEntryMatchesPaymentFilter(conDolares, "dolares")).toBe(true);
+    expect(historialEntryMatchesPaymentFilter(conDolares, "efectivo")).toBe(true);
+    expect(historialEntryMatchesPaymentFilter(presaleEntry([prePay("Efectivo", 500)]), "dolares")).toBe(false);
+  });
 });

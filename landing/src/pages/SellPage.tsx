@@ -65,7 +65,7 @@ import { getTodayLocal, toLocalYmd, BUSINESS_TZ } from "@/lib/date";
 import { isValidEmail, isValidPhone } from "@/lib/validation";
 import { PRICE_LEVEL_LABELS, PRICE_LEVEL_COLORS, PRICE_LEVEL_RGB } from "@/lib/priceLevels";
 import type { CashSession, CashRegisterInfo, PaymentMethod as ApiPaymentMethod, PreSaleCatalog, PreSaleOrder, PreSaleOrderItem, SaleDetail, Terminal, ExternalCardLookup } from "@tadaima/api";
-import { buildPaymentSummary } from "@/lib/paymentSummary";
+import { buildPaymentSummary, buildPresalePaymentSummary } from "@/lib/paymentSummary";
 import { HISTORIAL_METHOD_OPTIONS, historialEntryMatchesPaymentFilter, type HistorialMethodFilter } from "@/lib/paymentFilter";
 import { ticketTime } from "@/lib/historialGroups";
 import {
@@ -102,7 +102,7 @@ import { PromoPaymentAlertModal } from "@/components/sell/PromoPaymentAlertModal
 import { withLineComment } from "@/lib/lineComment";
 import { methodForcesNormalPrice, repriceForSocio, repriceOnPaymentChange, socioBadge, socioOptionNote } from "@/lib/socioPrice";
 import { hasSalePrice, NO_SALE_PRICE_MESSAGE } from "@/lib/preload";
-import { buildMixedCheckout, buildSaleDirectItems, findMesaWithFolio, folioWrongStoreMessage, staleFolioError, unloadFolioFromMesa } from "@/lib/mixedCheckout";
+import { buildMixedCheckout, buildSaleDirectItems, cashFieldsOf, findMesaWithFolio, folioWrongStoreMessage, staleFolioError, unloadFolioFromMesa } from "@/lib/mixedCheckout";
 import { DISCOUNT_REASON_LABELS, SURCHARGE_REASON_LABELS } from "@/lib/discountReasons";
 import type { HistorialEntry } from "@/hooks/queries/useHistorial";
 import { useCartDraftStore } from "@/stores/cartDraftStore";
@@ -4416,6 +4416,9 @@ export function SellPage() {
             ...(newOrder?.advance_amount != null ? { advance_amount: newOrder.advance_amount } : {}),
             ...(newOrder?.payment_method_id != null ? { payment_method_id: newOrder.payment_method_id } : {}),
             ...(newOrder?.payments ? { payments: newOrder.payments } : {}),
+            // Dólares + pesos del anticipo (solo Efectivo de un método; los
+            // decide ticketCash en lib/mixedCheckout.ts).
+            ...cashFieldsOf(newOrder),
           });
         }
 
@@ -9786,6 +9789,10 @@ export function SellPage() {
                   const regularTotal = pairedSale?.total ?? 0;
                   const regularItems = pairedSale?.items ?? [];
                   const grandTotal = paidAmt + regularTotal;
+                  // Cómo se pagó el folio (y su venta emparejada), con dólares,
+                  // recibido y cambio (2026-12-07: los dólares de una mesa solo de
+                  // preventa se guardan en el pago del folio).
+                  const presalePay = buildPresalePaymentSummary(order, pairedSale);
 
                   return (
                     <div key={entryKey} style={{ background: isMixed ? "rgba(139,92,246,0.04)" : "rgba(245,158,11,0.04)", border: `1px solid ${isOpen ? (isMixed ? "rgba(139,92,246,0.45)" : "rgba(245,158,11,0.45)") : (isMixed ? "rgba(139,92,246,0.25)" : "rgba(245,158,11,0.2)")}`, borderRadius: 16, overflow: "hidden" }}>
@@ -9831,7 +9838,12 @@ export function SellPage() {
                             e.stopPropagation();
                             doPrintTicket({
                               total: isMixed ? grandTotal : paidAmt,
-                              paymentMethod: isMixed ? regularMethod : (order.payments?.[0]?.payment_method?.name ?? "Efectivo"),
+                              paymentMethod: presalePay.lines.length > 0 ? presalePay.methodLabel : (isMixed ? regularMethod : "Efectivo"),
+                              ...(presalePay.isMixed ? { paymentBreakdown: presalePay.lines } : {}),
+                              ...(presalePay.cashReceived != null ? { amountReceived: presalePay.cashReceived } : {}),
+                              ...(presalePay.usd > 0 ? { amountReceivedUsd: presalePay.usd } : {}),
+                              ...(presalePay.exchangeRate != null ? { exchangeRate: presalePay.exchangeRate } : {}),
+                              ...(presalePay.change != null && presalePay.change > 0 ? { change: presalePay.change } : {}),
                               ...(order.customer?.name ? { customerName: order.customer.name } : {}),
                               ...(order.customer?.phone ? { customerPhone: order.customer.phone } : {}),
                               ...(order.customer?.email ? { customerEmail: order.customer.email } : {}),
@@ -9921,6 +9933,32 @@ export function SellPage() {
                                 ))}
                               </div>
                             </>
+                          )}
+
+                          {/* Cómo se pagó — igual que en una venta: método(s) +
+                              efectivo, dólares y cambio. */}
+                          {presalePay.lines.length > 0 && (
+                            <div style={{ marginBottom: 10, padding: "8px 10px", borderRadius: 10, background: "var(--td-input-bg)", border: "1px solid var(--td-card-border)" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                <span style={{ fontSize: 8, fontWeight: 900, color: "var(--td-text-ghost)", textTransform: "uppercase", letterSpacing: "0.12em" }}>Cómo se pagó</span>
+                                <span style={{ fontSize: 10, fontWeight: 900, color: "var(--td-text-hi)" }}>{presalePay.methodLabel}</span>
+                              </div>
+                              {presalePay.isMixed && presalePay.lines.map((l, li) => (
+                                <div key={li} style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "var(--td-text-ghost)", marginTop: 3 }}><span>· {l.name}</span><span>{fmt(l.amount)}</span></div>
+                              ))}
+                              {presalePay.cashReceived != null && (
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "var(--td-text-md)", marginTop: 3 }}><span>Recibido</span><span>{fmt(presalePay.cashReceived)}</span></div>
+                              )}
+                              {presalePay.hasUsd && presalePay.pesosCash != null && (
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "var(--td-text-ghost)" }}><span>· Pesos</span><span>{fmt(presalePay.pesosCash)}</span></div>
+                              )}
+                              {presalePay.hasUsd && (
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#f59e0b" }}><span>· Dólares</span><span>${presalePay.usd.toFixed(2)} USD{presalePay.exchangeRate ? ` (≈ ${fmt(presalePay.usdAsMxn)} a $${presalePay.exchangeRate.toFixed(2)})` : ""}</span></div>
+                              )}
+                              {presalePay.change != null && presalePay.change > 0 && (
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, fontWeight: 900, color: "var(--td-text-hi)", marginTop: 3 }}><span>Cambio</span><span>{fmt(presalePay.change)}</span></div>
+                              )}
+                            </div>
                           )}
 
                           {/* Totals */}

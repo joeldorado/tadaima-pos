@@ -359,7 +359,9 @@ class ReportsController extends Controller
                 COALESCE(SUM(psop.amount), 0) as total_paid,
                 COALESCE(SUM(CASE WHEN {$cashCond} THEN psop.amount ELSE 0 END), 0) as cash_paid,
                 COALESCE(SUM(CASE WHEN {$cardCond} THEN psop.amount ELSE 0 END), 0) as card_paid,
-                COALESCE(SUM(CASE WHEN {$cashCond} OR {$cardCond} THEN 0 ELSE psop.amount END), 0) as other_paid
+                COALESCE(SUM(CASE WHEN {$cashCond} OR {$cardCond} THEN 0 ELSE psop.amount END), 0) as other_paid,
+                COALESCE(SUM(psop.cash_received_usd), 0) as usd_received,
+                COALESCE(SUM(psop.cash_received_usd * psop.exchange_rate), 0) as usd_mxn_equiv
             ")
             ->groupBy('sessions.id')
             ->get()
@@ -412,8 +414,11 @@ class ReportsController extends Controller
             // así que el lado USD del esperado es la suma de cash_received_usd
             // y su equivalente en pesos (usd × tc snapshot de cada venta) se
             // descuenta del lado MXN. Salidas/entradas/insumos son pesos.
-            $usdMxnEquiv = round((float) ($sales?->usd_mxn_equiv ?? 0), 2);
-            $expectedUsd = round((float) ($sales?->usd_received ?? 0), 2);
+            // Desde 2026-12-07 también los dólares de anticipos y liquidaciones
+            // de preventa (pre_sale_order_payments, mismas columnas).
+            $usdReceived = round((float) ($sales?->usd_received ?? 0) + (float) ($preSales?->usd_received ?? 0), 2);
+            $usdMxnEquiv = round((float) ($sales?->usd_mxn_equiv ?? 0) + (float) ($preSales?->usd_mxn_equiv ?? 0), 2);
+            $expectedUsd = $usdReceived;
             $expectedMxn = round($expected - $usdMxnEquiv, 2);
             $closingUsd  = $s->closing_cash_usd !== null ? (float) $s->closing_cash_usd : null;
 
@@ -454,7 +459,7 @@ class ReportsController extends Controller
                 'total_cash_sales' => round($cashSales, 2),
                 'total_card'      => $cardTotal,
                 'total_transfer'  => $transferTotal,
-                'total_usd_received' => round((float) ($sales?->usd_received ?? 0), 2),
+                'total_usd_received' => $usdReceived,
                 'total_pre_sale_payments' => round($preSaleAmt, 2),
                 'total_cash_pre_sale_payments' => round($cashPreSales, 2),
                 'cash_collected'      => $cashCollected,
@@ -573,6 +578,10 @@ class ReportsController extends Controller
                 'pre_sale_order_payments.id',
                 'pre_sale_order_payments.amount',
                 'pre_sale_order_payments.created_at',
+                'pre_sale_order_payments.cash_received_usd',
+                'pre_sale_order_payments.exchange_rate',
+                'pre_sale_order_payments.cash_received',
+                'pre_sale_order_payments.change_amount',
                 'pre_sale_orders.code',
                 'pre_sale_orders.status as order_status',
                 'payment_methods.name as method',
@@ -584,6 +593,11 @@ class ReportsController extends Controller
                 'method'     => $p->method ?? '—',
                 'amount'     => (float) $p->amount,
                 'created_at' => $this->rawUtcToIso($p->created_at),
+                // Dólares + pesos (2026-12-07): efectivo recibido del ticket.
+                'cash_received_usd' => $p->cash_received_usd !== null ? (float) $p->cash_received_usd : null,
+                'exchange_rate'     => $p->exchange_rate !== null ? (float) $p->exchange_rate : null,
+                'cash_received'     => $p->cash_received !== null ? (float) $p->cash_received : null,
+                'change_amount'     => $p->change_amount !== null ? (float) $p->change_amount : null,
             ]);
 
         // ── Movimientos de caja (incluye reversos de cancelación) ────────────

@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   buildMixedCheckout,
   buildSaleDirectItems,
+  cashFieldsOf,
   findMesaWithFolio,
   lineAdjustmentPayload,
   splitMesaLines,
   folioWrongStoreMessage,
   staleFolioError,
+  ticketCash,
+  ticketCashBlock,
   unloadFolioFromMesa,
   type CheckoutCartLine,
   type LineCalcInfo,
@@ -390,6 +393,131 @@ describe("buildMixedCheckout — mesa SIN folio: producto + preventa nueva", () 
   it("sin cliente no arma la preventa nueva", () => {
     expect(() => buildMixedCheckout({ ...sinFolio, customerId: null, lines: [funda, preventaNueva] }))
       .toThrow("Falta cliente para la nueva preventa");
+  });
+});
+
+// ── Dólares + pesos en preventas (2026-12-07) ────────────────────────────────
+// Los dólares son del TICKET: viajan en UN bloque (venta → liquidación →
+// preventa nueva) y solo con Efectivo de un solo método.
+
+describe("ticketCash — efectivo recibido del ticket", () => {
+  const cash = { received: 200, receivedUsd: 50, exchangeRate: 18 };
+
+  it("efectivo: pesos + dólares × TC y cambio contra el total", () => {
+    const t = ticketCash({ paymentMethodId: 1, total: 900, cash });
+    expect(t).toMatchObject({ received: 1100, receivedUsd: 50, change: 200 });
+    expect(t.fields).toEqual({ cash_received_usd: 50, exchange_rate: 18, cash_received: 1100, change_amount: 200 });
+  });
+
+  it("con Tarjeta o Transferencia no viaja efectivo aunque se hayan aplicado dólares antes", () => {
+    expect(ticketCash({ paymentMethodId: 2, total: 900, cash }).fields).toEqual({});
+    expect(ticketCash({ paymentMethodId: 4, total: 900, cash }).fields).toEqual({});
+  });
+
+  it("mixto con efectivo: solo pesos, nunca dólares; cambio contra la parte en efectivo", () => {
+    const t = ticketCash({
+      paymentMethodId: 1, total: 900, cash,
+      mixto: { rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 750 },
+    });
+    expect(t.fields).toEqual({ cash_received: 200, change_amount: 50 });
+  });
+
+  it("mixto sin efectivo: nada", () => {
+    const t = ticketCash({
+      paymentMethodId: 1, total: 900, cash,
+      mixto: { rest: { methodId: 4 }, captured: { methodId: 2, terminalId: 7 }, capturedAmount: 300 },
+    });
+    expect(t.fields).toEqual({});
+    expect(t.change).toBe(0);
+  });
+
+  it("sin dólares no viaja el tipo de cambio", () => {
+    const t = ticketCash({ paymentMethodId: 1, total: 150, cash: { received: 200, receivedUsd: 0, exchangeRate: 18 } });
+    expect(t.fields).toEqual({ cash_received: 200, change_amount: 50 });
+  });
+});
+
+describe("ticketCashBlock — qué bloque guarda el efectivo del ticket", () => {
+  it("la venta si la mesa la tiene (como siempre)", () => {
+    expect(ticketCashBlock({ hasSale: true, folio: 400, newDeposit: 500, mixto: false })).toBe("sale");
+  });
+  it("sin venta: la liquidación del folio", () => {
+    expect(ticketCashBlock({ hasSale: false, folio: 400, newDeposit: 500, mixto: false })).toBe("liquidation");
+  });
+  it("sin venta y folio sin cobro: el anticipo de la preventa nueva", () => {
+    expect(ticketCashBlock({ hasSale: false, folio: 0, newDeposit: 500, mixto: false })).toBe("new_order");
+  });
+  it("mixto sin venta: ningún bloque de preventa", () => {
+    expect(ticketCashBlock({ hasSale: false, folio: 400, newDeposit: 500, mixto: true })).toBeNull();
+  });
+  it("nada que cobrar: ninguno", () => {
+    expect(ticketCashBlock({ hasSale: false, folio: 0, newDeposit: 0, mixto: false })).toBeNull();
+  });
+});
+
+describe("cashFieldsOf — reenviar el efectivo de un bloque", () => {
+  it("solo copia los datos del efectivo", () => {
+    expect(cashFieldsOf({
+      cash_received_usd: 20, exchange_rate: 17.5, cash_received: 550, change_amount: 50,
+    })).toEqual({ cash_received_usd: 20, exchange_rate: 17.5, cash_received: 550, change_amount: 50 });
+  });
+  it("sin bloque o sin efectivo: nada", () => {
+    expect(cashFieldsOf(undefined)).toEqual({});
+    expect(cashFieldsOf({})).toEqual({});
+  });
+  it("preventa sola con dólares: el anticipo los trae y se reenvían", () => {
+    const { preSaleOrderId: _folio, ...sinFolio } = { ...base, folioCharge: 0 };
+    const { payload } = buildMixedCheckout({
+      ...sinFolio, lines: [preventaNueva], cash: { received: 100, receivedUsd: 25, exchangeRate: 18 },
+    });
+    // Anticipo 500; recibió 100 + 25 × 18 = 550 → cambio 50.
+    expect(cashFieldsOf(payload.new_order)).toEqual({
+      cash_received_usd: 25, exchange_rate: 18, cash_received: 550, change_amount: 50,
+    });
+  });
+});
+
+describe("buildMixedCheckout — dólares + pesos en una mesa de preventa", () => {
+  const usd = { received: 200, receivedUsd: 50, exchangeRate: 18 };
+
+  it("folio + preventa nueva sin venta: los dólares van en la liquidación", () => {
+    const { payload } = buildMixedCheckout({ ...base, lines: [figura, preventaNueva], cash: usd });
+    // 400 del folio + 500 de anticipo = 900; recibió 200 + 50 × 18 = 1,100.
+    expect(payload.sale).toBeUndefined();
+    expect(payload.liquidation).toMatchObject({
+      cash_received_usd: 50, exchange_rate: 18, cash_received: 1100, change_amount: 200,
+    });
+    expect(payload.new_order).not.toHaveProperty("cash_received_usd");
+    expect(payload.new_order).not.toHaveProperty("cash_received");
+  });
+
+  it("folio ya cubierto (sin cobro): los dólares van en el anticipo de la preventa nueva", () => {
+    const { payload } = buildMixedCheckout({ ...base, folioCharge: 0, lines: [figura, preventaNueva], cash: usd });
+    expect(payload.liquidation).not.toHaveProperty("cash_received_usd");
+    expect(payload.new_order).toMatchObject({ cash_received_usd: 50, exchange_rate: 18, cash_received: 1100, change_amount: 600 });
+  });
+
+  it("con venta en la mesa los dólares se quedan en la venta, no en la preventa", () => {
+    const { payload } = buildMixedCheckout({ ...base, lines: [figura, funda, preventaNueva], cash: usd });
+    expect(payload.sale).toMatchObject({ cash_received_usd: 50 });
+    expect(payload.liquidation).not.toHaveProperty("cash_received_usd");
+    expect(payload.new_order).not.toHaveProperty("cash_received_usd");
+  });
+
+  it("con Tarjeta no viajan dólares que quedaron aplicados de antes", () => {
+    const { payload } = buildMixedCheckout({ ...base, paymentMethodId: 2, terminalId: 7, lines: [figura, funda], cash: usd });
+    expect(payload.sale).not.toHaveProperty("cash_received_usd");
+    expect(payload.sale).not.toHaveProperty("cash_received");
+  });
+
+  it("mixto: la preventa no lleva efectivo ni dólares", () => {
+    const { payload } = buildMixedCheckout({
+      ...base, lines: [figura, preventaNueva], cash: usd,
+      mixto: { rest: { methodId: 1 }, captured: { methodId: 4 }, capturedAmount: 400 },
+    });
+    expect(payload.liquidation).not.toHaveProperty("cash_received_usd");
+    expect(payload.liquidation).not.toHaveProperty("cash_received");
+    expect(payload.new_order).not.toHaveProperty("cash_received");
   });
 });
 
