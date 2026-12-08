@@ -74,6 +74,8 @@ class MixedCheckoutService
                 $liquidation['payment'] ?? null,
                 $liquidation['item_discounts'] ?? null,
                 $liquidation['payments'] ?? null,
+                // Dólares + pesos del ticket cuando la mesa no tiene venta (2026-12-07).
+                $liquidation,
             )
             : null;
 

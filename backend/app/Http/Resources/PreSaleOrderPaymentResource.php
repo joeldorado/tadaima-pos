@@ -21,6 +21,12 @@ class PreSaleOrderPaymentResource extends JsonResource
             'terminal_id'       => $this->terminal_id,
             'commission_amount' => (float) ($this->commission_amount ?? 0),
             'delivery_id'       => $this->delivery_id,
+            // Dólares + pesos en Efectivo (2026-12-07): lo que entregó el cliente
+            // en el ticket (solo en el pago que lo guarda; NULL en los demás).
+            'cash_received_usd' => $this->cash_received_usd,
+            'exchange_rate'     => $this->exchange_rate,
+            'cash_received'     => $this->cash_received,
+            'change_amount'     => $this->change_amount,
 
             'payment_method' => $this->when($this->relationLoaded('paymentMethod'), fn () => [
                 'id'   => $this->paymentMethod?->id,

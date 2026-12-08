@@ -396,6 +396,9 @@ class SaleCancellationService
                 'cashier_id'     => $p->cashier_id,
                 'paid_at'        => $p->created_at?->toISOString(),
                 'notes'          => $p->notes,
+                // Dólares + pesos (2026-12-07): lo que entregó el cliente.
+                'cash_received_usd' => $p->cash_received_usd,
+                'exchange_rate'     => $p->exchange_rate,
             ])->values();
 
             $fromStatus = $order->status;

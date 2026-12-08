@@ -176,6 +176,21 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   carritos guardados: es el monto capturado.
 - **Dólares:** los USD recibidos se quedan íntegros en el cajón y el cambio siempre es
   en pesos; el corte separa esperado en pesos y en dólares.
+- **Dólares + pesos en preventas (2026-12-07, pedido de Joel; Ruben lo valida).** Dólares y pesos
+  en el mismo cobro valen igual en productos, tomos, anticipos, liquidaciones de folio y mesas que
+  mezclan todo. Solo con **Efectivo** de un método: el Mixto sigue sin dólares.
+  - **Los dólares son del ticket:** un cobro de Caja = un «recibí US$X + $Y, cambio $Z», guardado en
+    UN registro para que el corte los cuente una vez: la **venta** si la mesa la tiene (como siempre);
+    si no, el pago en efectivo de la **liquidación** del folio; si no, el del **anticipo** de la
+    preventa nueva. Lo decide `ticketCashBlock` en `landing/src/lib/mixedCheckout.ts`.
+  - **Base:** `pre_sale_order_payments` tiene `cash_received_usd`, `exchange_rate`, `cash_received`,
+    `change_amount` (nullable, mismos tipos que en `sales`). Reglas en `App\Support\PresaleCash`:
+    dólares exigen TC y un pago en efectivo; con Tarjeta, Transferencia o Mixto → 422.
+  - **Corte:** `expected_usd`, `usd_mxn_equiv`, `expected_cash_mxn` y `total_usd_received` suman ventas
+    **y** pagos de preventa (`ReportsController::cash`). Antes, una mesa solo de preventa pagada con
+    dólares descuadraba las dos monedas. Reportes («incluye N USD») y el Excel (fila informativa
+    «Dólares recibidos» del Resumen, fuera de fórmulas) también los cuentan.
+  - La app móvil no manda los campos nuevos y sigue igual. Pagos de preventa anteriores: en null.
 
 ### Caja y cortes
 - **Una caja por persona** (ADR-017): cada usuario abre y cierra su propio turno.

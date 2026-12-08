@@ -1025,6 +1025,9 @@ export function buildPaymentBreakdown(
           for (const p of paymentsInRange) {
             if (!p) continue;
             const amount = p.amount || 0;
+            // Dólares del cobro de preventa (2026-12-07): informativos, sus pesos
+            // ya van dentro del efectivo de este pago.
+            usd += Number(p.cash_received_usd ?? 0) || 0;
             if (amount > 0) {
               orderContributed = true;
               total += amount;

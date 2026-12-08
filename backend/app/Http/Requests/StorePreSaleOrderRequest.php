@@ -45,6 +45,8 @@ class StorePreSaleOrderRequest extends FormRequest
             // terminal o Mixto (efectivo + transferencia). Si viene, manda sobre
             // advance_amount/payment_method_id. La app móvil sigue con los de siempre.
             ...self::paymentListRules("{$prefix}payments"),
+            // Efectivo recibido: dólares + pesos y cambio (2026-12-07).
+            ...\App\Support\PresaleCash::rules($prefix),
 
             "{$prefix}notes"               => ['nullable', 'string', 'max:1000'],
         ];

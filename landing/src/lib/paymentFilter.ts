@@ -79,5 +79,9 @@ export function historialEntryMatchesPaymentFilter(
   const order: Pick<PreSaleOrder, "payments"> = entry.data;
   const payments: PaymentLike[] = [...(order.payments ?? []), ...(pairedSale?.payments ?? [])];
   if (payments.length === 0) return false;
-  return saleMatchesPaymentFilter({ payments, cash_received_usd: pairedSale?.cash_received_usd ?? null }, filter);
+  // Dólares del ticket: en la venta emparejada o, desde 2026-12-07, en el pago
+  // del folio (anticipo o liquidación) cuando la mesa no llevaba venta.
+  const usd = Number(pairedSale?.cash_received_usd ?? 0)
+    + (order.payments ?? []).reduce((s, p) => s + (Number(p.cash_received_usd ?? 0) || 0), 0);
+  return saleMatchesPaymentFilter({ payments, cash_received_usd: usd > 0 ? usd : null }, filter);
 }

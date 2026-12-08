@@ -250,10 +250,28 @@ export interface CashSessionDetail {
     closing_cash: number | null
   }
   tickets: CashTicket[]
-  pre_sale_payments: { id: number; folio: string; status: string; method: string; amount: number; created_at: string }[]
+  pre_sale_payments: CashPreSalePayment[]
   movements: { id: number; type: string; amount: number; description: string | null; created_at: string }[]
   /** Compras de insumos de la sesión (drill-down; su salida ya viene en movements). */
   supply_purchases?: { id: number; name: string; category: string | null; quantity: number; amount: number; note: string | null; created_at: string }[]
+}
+
+/** Anticipo o liquidación de preventa cobrado en el corte. */
+export interface CashPreSalePayment {
+  id: number
+  folio: string
+  status: string
+  method: string
+  amount: number
+  created_at: string
+  /**
+   * Efectivo del ticket (2026-12-07): dólares + pesos y cambio. Solo en el pago
+   * que lo guarda (una mesa solo con preventa); null en los demás.
+   */
+  cash_received_usd?: number | null
+  exchange_rate?: number | null
+  cash_received?: number | null
+  change_amount?: number | null
 }
 
 /** GET /reports/cash/{sessionId}/detail — desglose completo del corte. */
