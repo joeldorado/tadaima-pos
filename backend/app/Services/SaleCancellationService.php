@@ -387,7 +387,8 @@ class SaleCancellationService
             $cashRefund     = (float) $payments
                 ->filter(fn ($p) => $p->paymentMethod?->isCashLike() ?? true)
                 ->sum('amount');
-            // El pago se borra: aquí queda quién, cuándo, cuánto y con qué método.
+            // El pago se marca devuelto (no se borra, 2026-12-07); el snapshot
+            // sigue guardando quién, cuándo, cuánto y con qué método.
             $paymentSnapshot = $payments->map(fn (PreSaleOrderPayment $p) => [
                 'payment_id'     => $p->id,
                 'amount'         => (float) $p->amount,
@@ -424,7 +425,6 @@ class SaleCancellationService
                 $order->status              = PreSaleOrder::STATUS_CANCELLED;
                 $order->cancellation_status = PreSaleOrder::CANCELLATION_FULL;
             }
-            PreSaleOrderPayment::whereIn('id', $payments->pluck('id'))->delete();
             $order->last_cancelled_at = now();
             $order->save();
 
@@ -454,6 +454,16 @@ class SaleCancellationService
                     : ($paymentSnapshot->isEmpty() ? null : ['payments' => $paymentSnapshot->all()]),
                 'cancelled_by'      => $cancelledBy->id,
                 'cancelled_at'      => now(),
+            ]);
+
+            // Devuelto, no borrado (2026-12-07): el pago se queda en el corte
+            // donde entró y la salida de arriba lo resta una sola vez, igual
+            // que una venta `returned`. Borrarlo lo restaba dos veces (corte
+            // #114, PREV-00084). El saldo del folio y los reportes lo ignoran
+            // (SoftDeletes sobre `reverted_at`).
+            PreSaleOrderPayment::whereIn('id', $payments->pluck('id'))->update([
+                'reverted_at'          => now(),
+                'sale_cancellation_id' => $cancellation->id,
             ]);
 
             // Historial del folio: antes la reversa solo quedaba en system_logs.

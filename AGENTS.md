@@ -205,6 +205,24 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   pantalla lo recalcula. Cuenta pagos de ventas `completed` **y** `returned`: la
   cancelación ya resta el dinero una vez con un movimiento de salida. No lo cambies a
   "solo completed" (restaría doble).
+- **Preventa devuelta = pago marcado, no borrado (2026-12-07, caso PREV-00084: sobrante falso de
+  $4,200 en el corte #114 de Macroplaza).** Cancelar un folio o revertir una entrega borraba el pago
+  Y creaba la salida: el corte dejaba de contar el cobro y restaba la salida (el dinero salía dos
+  veces), y si se devolvía en otra caja, el corte donde se cobró cambiaba ya cerrado. Ahora
+  `SaleCancellationService::cancelPreSaleOrder` marca el pago con `pre_sale_order_payments.reverted_at`
+  (+ `sale_cancellation_id`). El corte lo sigue contando donde entró, en pesos **y en dólares**
+  (`cash_paid`, `usd_received`); la salida, en pesos, resta una sola vez. Ojo: una VENTA cancelada
+  saca sus dólares del corte (`saleTotals` solo `completed`); un pago de preventa devuelto los deja,
+  porque así el corte ya cerrado no cambia. «Preventas cobradas», tarjeta y transferencia del corte no
+  cuentan lo devuelto, y el desglose (`/reports/cash/{id}/detail`) lo trae con `reverted: true`
+  («DEVUELTO»). `reverted_at` es la columna de SoftDeletes del modelo: el saldo del folio, el Resource,
+  los reportes por API, «Revertir entrega» y la app móvil lo ignoran solos; toda consulta con
+  `DB::table('pre_sale_order_payments')` debe filtrar `reverted_at IS NULL` a mano (salvo el corte).
+  «Borrar corte» no borra un folio con un pago devuelto que cuenta en otro corte. Nunca vuelvas a
+  borrar un pago de preventa. El pago de PREV-00084 se regresó como devuelto con la migración
+  `2026_12_08_000003` (desde su `payment_snapshot`). **Rollback de revisión:** el código de antes no
+  conoce `reverted_at` y contaría esos pagos como vivos; antes de regresar a una revisión anterior,
+  `DELETE FROM pre_sale_order_payments WHERE reverted_at IS NOT NULL`.
 - La cancelación prorratea la salida de caja solo a la porción en efectivo.
 - **Corregir ventas (2026-09-30):** cajeros y gerentes ven las ventas de toda su tienda
   (`whole_store=1` desde la UI) y cancelan cualquiera, también con **tarjeta** (no sale
@@ -531,8 +549,9 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     que la entrega nunca restó). No vuelvas a meter `restoreInventory` en preventas.
   - Una partida entregada con cobro desde Caja no se regresa a pendiente con el endpoint viejo por partida
     (`PATCH …/items/{id}/deliver` → 422): se revierte la entrega.
-  - El pago borrado por una reversa deja su snapshot (monto, método, cajero, fecha) en
-    `sale_cancellations.payment_snapshot`, y la reversa queda en el historial del folio (`pre_sale_order_logs`).
+  - El pago de una reversa ya no se borra (2026-12-07): queda con `reverted_at` (ver «Preventa devuelta» en Caja
+    y cortes) y además deja su snapshot (monto, método, cajero, fecha, dólares) en
+    `sale_cancellations.payment_snapshot`; la reversa queda en el historial del folio (`pre_sale_order_logs`).
   - **Reporte:** una partida trae `delivery_payment_id` (el pago que la liquidó); `allocatePresalePayments`
     reparte ese pago primero a sus partidas. Sin el dato (todo lo anterior) el reparto es idéntico al de antes.
   - Pendiente conocido: el Reporte del Día de Ventas (`SalesPage.tsx`) clasifica el folio entero por su

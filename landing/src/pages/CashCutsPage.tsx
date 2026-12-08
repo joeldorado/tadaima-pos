@@ -288,7 +288,15 @@ function CorteDetail({ session: s, isAdmin }: { session: CashSessionReport; isAd
                 <tbody>
                   {detail.pre_sale_payments.map(p => (
                     <tr key={p.id} style={{ borderBottom: DIV }}>
-                      <td style={{ ...tdStyle, fontWeight: 900, color: TP }}>{p.folio}</td>
+                      <td style={{ ...tdStyle, fontWeight: 900, color: TP }}>
+                        {p.folio}
+                        {/* Devuelto (2026-12-07): el cobro entró aquí y su salida va en Movimientos. */}
+                        {p.reverted && (
+                          <span style={{ marginLeft: 6, fontSize: 9, fontWeight: 900, color: "#ef4444", textTransform: "uppercase" }}>
+                            Devuelto
+                          </span>
+                        )}
+                      </td>
                       <td style={tdStyle}>{fmtDateTime(p.created_at)}</td>
                       <td style={tdStyle}>
                         {p.method}
