@@ -4,9 +4,26 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
+/**
+ * Pago de un folio de preventa.
+ *
+ * Devuelto ≠ borrado (2026-12-07): cancelar el folio o revertir una entrega
+ * marca el pago con `reverted_at` (y `sale_cancellation_id`) en vez de
+ * borrarlo. `reverted_at` es la columna de SoftDeletes, así que toda consulta
+ * de Eloquent (saldo del folio, `payments` del Resource, reportes por API,
+ * «Revertir entrega») lo ignora igual que ignoraba el pago borrado. Solo el
+ * corte lo cuenta, en el corte donde entró: la salida de la cancelación resta
+ * una sola vez (como una venta `returned`). Las consultas con `DB::table` deben
+ * filtrar `reverted_at IS NULL` a mano.
+ */
 class PreSaleOrderPayment extends Model
 {
+    use SoftDeletes;
+
+    public const DELETED_AT = 'reverted_at';
+
     public $timestamps = false;
 
     protected $fillable = [
@@ -26,6 +43,7 @@ class PreSaleOrderPayment extends Model
         'cash_received'     => 'float',
         'change_amount'     => 'float',
         'created_at'        => 'datetime',
+        'reverted_at'       => 'datetime',
     ];
 
     // ── Relations ─────────────────────────────────────────────────────────────

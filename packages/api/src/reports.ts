@@ -272,6 +272,11 @@ export interface CashPreSalePayment {
   exchange_rate?: number | null
   cash_received?: number | null
   change_amount?: number | null
+  /**
+   * Devuelto por una cancelación o una reversa de entrega (2026-12-07). Sigue
+   * contando en el esperado de este corte; su salida viene en `movements`.
+   */
+  reverted?: boolean
 }
 
 /** GET /reports/cash/{sessionId}/detail — desglose completo del corte. */

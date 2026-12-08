@@ -119,8 +119,10 @@ class ReportsController extends Controller
         }
 
         // ── Pre-sale payments (esquema nuevo) ───────────────────────────────
+        // Sin pagos devueltos (2026-12-07): antes se borraban; solo el corte los cuenta.
         $preSaleSummary = DB::table('pre_sale_order_payments')
             ->join('pre_sale_orders', 'pre_sale_orders.id', '=', 'pre_sale_order_payments.pre_sale_order_id')
+            ->whereNull('pre_sale_order_payments.reverted_at')
             ->tap(fn ($q) => DateRange::applyDates($q, 'pre_sale_order_payments.created_at', $dates, $from, $to))
             ->when($storeId, fn ($q) => $q->where('pre_sale_orders.store_id', $storeId))
             ->selectRaw('COUNT(*) as total_count, COALESCE(SUM(pre_sale_order_payments.amount), 0) as total_amount')
@@ -128,6 +130,7 @@ class ReportsController extends Controller
 
         $preSaleByDayRaw = DB::table('pre_sale_order_payments')
             ->join('pre_sale_orders', 'pre_sale_orders.id', '=', 'pre_sale_order_payments.pre_sale_order_id')
+            ->whereNull('pre_sale_order_payments.reverted_at')
             ->tap(fn ($q) => DateRange::applyDates($q, 'pre_sale_order_payments.created_at', $dates, $from, $to))
             ->when($storeId, fn ($q) => $q->where('pre_sale_orders.store_id', $storeId))
             ->selectRaw("pre_sale_order_payments.created_at, pre_sale_order_payments.amount")
@@ -354,12 +357,18 @@ class ReportsController extends Controller
             ->whereIn('sessions.id', $sessionIds)
             ->whereRaw('psop.created_at >= sessions.opened_at')
             ->whereRaw('psop.created_at <= COALESCE(sessions.closed_at, CURRENT_TIMESTAMP)')
+            // Pago DEVUELTO (cancelación o reversa, 2026-12-07): su efectivo y
+            // sus dólares siguen contando en el corte donde entró — como una
+            // venta `returned` en cash_paid — porque la cancelación ya creó su
+            // salida de caja. Antes se borraba y el dinero salía dos veces
+            // (corte #114, PREV-00084). Lo informativo (cobrado, tarjeta,
+            // transferencia) no lo cuenta, como antes.
             ->selectRaw("
                 sessions.id as register_session_id,
-                COALESCE(SUM(psop.amount), 0) as total_paid,
+                COALESCE(SUM(CASE WHEN psop.reverted_at IS NULL THEN psop.amount ELSE 0 END), 0) as total_paid,
                 COALESCE(SUM(CASE WHEN {$cashCond} THEN psop.amount ELSE 0 END), 0) as cash_paid,
-                COALESCE(SUM(CASE WHEN {$cardCond} THEN psop.amount ELSE 0 END), 0) as card_paid,
-                COALESCE(SUM(CASE WHEN {$cashCond} OR {$cardCond} THEN 0 ELSE psop.amount END), 0) as other_paid,
+                COALESCE(SUM(CASE WHEN {$cardCond} AND psop.reverted_at IS NULL THEN psop.amount ELSE 0 END), 0) as card_paid,
+                COALESCE(SUM(CASE WHEN {$cashCond} OR {$cardCond} OR psop.reverted_at IS NOT NULL THEN 0 ELSE psop.amount END), 0) as other_paid,
                 COALESCE(SUM(psop.cash_received_usd), 0) as usd_received,
                 COALESCE(SUM(psop.cash_received_usd * psop.exchange_rate), 0) as usd_mxn_equiv
             ")
@@ -567,6 +576,9 @@ class ReportsController extends Controller
 
         // ── Abonos/liquidaciones de preventa cobrados en esta sesión ─────────
         // (la tabla no liga sesión: se toma cajero + ventana del corte)
+        // Incluye los DEVUELTOS (`reverted: true`, 2026-12-07): cuentan en el
+        // esperado de este corte y su salida viene en movements[], como una
+        // venta cancelada viene en tickets[].
         $windowEnd = $session->closed_at ?? now();
         $preSalePayments = DB::table('pre_sale_order_payments')
             ->join('pre_sale_orders', 'pre_sale_orders.id', '=', 'pre_sale_order_payments.pre_sale_order_id')
@@ -582,6 +594,7 @@ class ReportsController extends Controller
                 'pre_sale_order_payments.exchange_rate',
                 'pre_sale_order_payments.cash_received',
                 'pre_sale_order_payments.change_amount',
+                'pre_sale_order_payments.reverted_at',
                 'pre_sale_orders.code',
                 'pre_sale_orders.status as order_status',
                 'payment_methods.name as method',
@@ -598,6 +611,7 @@ class ReportsController extends Controller
                 'exchange_rate'     => $p->exchange_rate !== null ? (float) $p->exchange_rate : null,
                 'cash_received'     => $p->cash_received !== null ? (float) $p->cash_received : null,
                 'change_amount'     => $p->change_amount !== null ? (float) $p->change_amount : null,
+                'reverted'          => $p->reverted_at !== null,
             ]);
 
         // ── Movimientos de caja (incluye reversos de cancelación) ────────────
@@ -938,6 +952,7 @@ class ReportsController extends Controller
 
         $newCollected = DB::table('pre_sale_order_payments')
             ->join('pre_sale_orders', 'pre_sale_orders.id', '=', 'pre_sale_order_payments.pre_sale_order_id')
+            ->whereNull('pre_sale_order_payments.reverted_at')
             ->whereDate('pre_sale_order_payments.created_at', '>=', $from)
             ->whereDate('pre_sale_order_payments.created_at', '<=', $to)
             ->when($storeId, fn ($q) => $q->where('pre_sale_orders.store_id', $storeId))
@@ -946,6 +961,7 @@ class ReportsController extends Controller
         // Daily breakdown (esquema nuevo)
         $daily = DB::table('pre_sale_order_payments')
             ->join('pre_sale_orders', 'pre_sale_orders.id', '=', 'pre_sale_order_payments.pre_sale_order_id')
+            ->whereNull('pre_sale_order_payments.reverted_at')
             ->whereDate('pre_sale_order_payments.created_at', '>=', $from)
             ->whereDate('pre_sale_order_payments.created_at', '<=', $to)
             ->when($storeId, fn ($q) => $q->where('pre_sale_orders.store_id', $storeId))

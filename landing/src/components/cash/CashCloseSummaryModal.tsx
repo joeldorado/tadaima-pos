@@ -60,7 +60,8 @@ function buildTicketsHtml(detail: CashSessionDetail | null): string {
     const usdLine = (p.cash_received_usd ?? 0) > 0
       ? `<div class="row"><span>&nbsp;&nbsp;Dolares recibidos</span><span>${usdLabel(Number(p.cash_received_usd), p.exchange_rate)}</span></div>`
       : "";
-    return `<div class="row"><span>${esc(p.folio)} · ${esc(p.method)}</span><span>+${fmt(p.amount)}</span></div>${usdLine}`;
+    // Devuelto (2026-12-07): el cobro sí entró; su salida va en MOVIMIENTOS.
+    return `<div class="row"><span>${esc(p.folio)} · ${esc(p.method)}${p.reverted ? " DEVUELTO" : ""}</span><span>+${fmt(p.amount)}</span></div>${usdLine}`;
   }).join("");
   const movs = detail.movements.map(m =>
     `<div class="row"><span>${esc(m.description || m.type)}</span><span>${m.type === "salida" ? "-" : "+"}${fmt(m.amount)}</span></div>`
@@ -349,7 +350,7 @@ export function CashCloseSummaryModal({ session: s, open, onClose }: CashCloseSu
                   {detail.pre_sale_payments.map(p => (
                     <Row
                       key={p.id}
-                      label={`${p.folio} · ${p.method}${(p.cash_received_usd ?? 0) > 0 ? ` · ${usdLabel(Number(p.cash_received_usd), p.exchange_rate)}` : ""}`}
+                      label={`${p.folio} · ${p.method}${(p.cash_received_usd ?? 0) > 0 ? ` · ${usdLabel(Number(p.cash_received_usd), p.exchange_rate)}` : ""}${p.reverted ? " · devuelto" : ""}`}
                       value={`+${fmt(p.amount)}`}
                       valueColor="#F59E0B"
                     />

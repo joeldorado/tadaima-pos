@@ -249,10 +249,14 @@ final class CashSessionDeletionService
 
         $rows     = [];
         $blockers = [];
-        $orders   = PreSaleOrder::with(['customer:id,name', 'payments'])->whereIn('id', $inWindow->pluck('pre_sale_order_id')->unique())->get();
+        // Con los pagos DEVUELTOS (2026-12-07): uno que entró en otro corte sigue
+        // contando en el esperado de ese corte; borrar el folio (cascade) se lo
+        // quitaría. Los devueltos de ESTE corte no bloquean: se van con él.
+        $orders   = PreSaleOrder::with(['customer:id,name', 'payments' => fn ($q) => $q->withTrashed()])
+            ->whereIn('id', $inWindow->pluck('pre_sale_order_id')->unique())->get();
         foreach ($orders as $order) {
             $mine = $inWindow->where('pre_sale_order_id', $order->id);
-            if ($order->payments->whereNotIn('id', $mine->pluck('id'))->isNotEmpty()) {
+            if ($order->payments->reject(fn (PreSaleOrderPayment $p) => $this->paidInSession($p, $session))->isNotEmpty()) {
                 $blockers[] = "El folio {$order->code} tiene cobros en otros cortes: no se borra automáticamente.";
                 continue;
             }
@@ -267,6 +271,17 @@ final class CashSessionDeletionService
         }
 
         return ['rows' => $rows, 'blockers' => $blockers];
+    }
+
+    /** El pago lo cobró el dueño del corte dentro de su ventana (la misma regla del corte). */
+    private function paidInSession(PreSaleOrderPayment $payment, CashRegisterSession $session): bool
+    {
+        if ((int) $payment->cashier_id !== (int) $session->user_id || $payment->created_at === null) {
+            return false;
+        }
+
+        return $payment->created_at->gte($session->opened_at)
+            && ($session->closed_at === null || $payment->created_at->lte($session->closed_at));
     }
 
     private function createdInSession(PreSaleOrder $order, CashRegisterSession $session): bool
@@ -325,7 +340,8 @@ final class CashSessionDeletionService
             'movements'     => CashMovement::where('register_session_id', $session->id)->get()->toArray(),
             'supplies'      => SupplyMovement::where('register_session_id', $session->id)->get()->toArray(),
             'incomes'       => IncomeMovement::where('register_session_id', $session->id)->get()->toArray(),
-            'presales'      => PreSaleOrder::with(['items', 'payments'])->whereIn('id', $folioIds)->get()->toArray(),
+            'presales'      => PreSaleOrder::with(['items', 'payments' => fn ($q) => $q->withTrashed()])
+                ->whereIn('id', $folioIds)->get()->toArray(),
         ];
     }
 
