@@ -469,6 +469,18 @@ function drawResumen(sh: SheetBuilder, p: ReportExportParams, groups: GroupedPro
     sh.set(er, egListCol, "TOTAL FINAL:", { font: font({ sz: 10, bold: true, color: "333333" }), alignment: align("right") });
     sh.set(er, egListMoneyCol, totalUtil, { numFmt: MONEY_FMT, font: font({ sz: 10, bold: true, color: totalUtil < 0 ? EGRESO : "333333" }), fill: fill(totalUtil < 0 ? "FFE8E8" : "F5DEB3"), alignment: align("left") });
   }
+  // Dólares recibidos (2026-12-07, también los de preventa): solo informativo.
+  // Sus pesos ya están dentro de Efectivo; esta fila no entra en ninguna fórmula.
+  const usdReceived = Math.round((p.paymentBreakdown.usd ?? 0) * 100) / 100;
+  if (usdReceived > 0) {
+    if (er > FIRST_TABLE_ROW) er += 2;
+    const usdStyle: CellStyle = { font: font({ sz: 10, bold: true, color: "059669" }), alignment: align("right") };
+    sh.set(er, egListCol, "Dólares recibidos:", usdStyle);
+    sh.set(er, egListMoneyCol, `US$${usdReceived}`, { font: font({ sz: 10, bold: true, color: "059669" }), alignment: align("left") });
+    sh.set(er, egListCatCol, "(ya incluidos en Efectivo)", { font: font({ sz: 9, color: "059669" }), alignment: align("left") });
+    sh.height(er, 18);
+    er++;
+  }
   sh.width(egListCol, 14);
   sh.width(egListMoneyCol, 12);
   sh.width(egListCatCol, 16);

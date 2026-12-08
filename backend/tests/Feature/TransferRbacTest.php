@@ -19,7 +19,8 @@ use Tests\TestCase;
  *   tienda debe ser origen o destino.
  * - Recibe (completa, mueve inventario) admin o el gerente de la tienda origen
  *   o destino (2026-10-24); un gerente de una tercera tienda y el cajero no.
- * - Cancela admin o el gerente que creó la solicitud.
+ * - Cancela admin, el gerente que creó la solicitud o (2026-12-07) el gerente
+ *   de la tienda ORIGEN, que es a quien se le apartan las piezas.
  */
 class TransferRbacTest extends TestCase
 {
@@ -191,15 +192,25 @@ class TransferRbacTest extends TestCase
         $this->assertContains($transfer->id, $ids);
     }
 
-    public function test_cancela_admin_o_gerente_creador(): void
+    public function test_cancela_admin_gerente_creador_o_gerente_origen(): void
     {
-        // El gerente B (de la tienda origen, NO creador) no puede cancelar.
-        $transfer = $this->createPendingTransfer($this->managerA);
-        $this->actingAs($this->managerB)
+        // Traslado B → A creado por admin: el gerente A (destino, NO creador)
+        // no puede cancelar; el cajero tampoco.
+        $transfer = $this->createPendingTransfer($this->admin);
+        $this->actingAs($this->managerA)
+            ->putJson("/api/v1/transfers/{$transfer->id}/cancel")
+            ->assertForbidden();
+        $this->actingAs($this->cashierA)
             ->putJson("/api/v1/transfers/{$transfer->id}/cancel")
             ->assertForbidden();
 
+        // El gerente B (tienda origen, NO creador) sí: son sus piezas (2026-12-07).
+        $this->actingAs($this->managerB)
+            ->putJson("/api/v1/transfers/{$transfer->id}/cancel")
+            ->assertOk();
+
         // El gerente creador sí.
+        $transfer = $this->createPendingTransfer($this->managerA);
         $this->actingAs($this->managerA)
             ->putJson("/api/v1/transfers/{$transfer->id}/cancel")
             ->assertOk();

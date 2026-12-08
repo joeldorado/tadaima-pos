@@ -14,6 +14,7 @@ import { useStoresQuery } from "@/hooks/queries/useStores";
 import { DateRangePicker } from "@/components/ui/DateRangePicker";
 import { getTodayLocal, daysAgoLocal, BUSINESS_TZ } from "@/lib/date";
 import { queryKeys } from "@/lib/queryKeys";
+import { usdLabel } from "@/lib/cashUsdEntries";
 
 // ─── Design tokens (mismos de ReportsPage) ──────────────────────────────────
 const BG  = "var(--td-page-bg)";
@@ -289,7 +290,15 @@ function CorteDetail({ session: s, isAdmin }: { session: CashSessionReport; isAd
                     <tr key={p.id} style={{ borderBottom: DIV }}>
                       <td style={{ ...tdStyle, fontWeight: 900, color: TP }}>{p.folio}</td>
                       <td style={tdStyle}>{fmtDateTime(p.created_at)}</td>
-                      <td style={tdStyle}>{p.method}</td>
+                      <td style={tdStyle}>
+                        {p.method}
+                        {/* Dólares del cobro (2026-12-07). */}
+                        {(p.cash_received_usd ?? 0) > 0 && (
+                          <span style={{ marginLeft: 6, fontWeight: 900, color: "#10b981" }}>
+                            {usdLabel(Number(p.cash_received_usd), p.exchange_rate)}
+                          </span>
+                        )}
+                      </td>
                       <td style={{ ...tdStyle, textAlign: "right", fontWeight: 900, color: "#F59E0B" }}>+{fmt(p.amount)}</td>
                     </tr>
                   ))}

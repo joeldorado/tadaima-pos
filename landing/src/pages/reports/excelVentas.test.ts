@@ -59,7 +59,7 @@ const PRESALE_FOLIO: PresaleFolioRow = {
   fecha: "2026-10-03T18:00:00Z", method: "cash",
 };
 
-function buildBook(canViewCost = false, incomeMovements: ReportExportParams["incomeMovements"] = [], cardPresales: PresaleRow[] = []): ExcelJS.Workbook {
+function buildBook(canViewCost = false, incomeMovements: ReportExportParams["incomeMovements"] = [], cardPresales: PresaleRow[] = [], usd = 0): ExcelJS.Workbook {
   const groupedProducts = buildGroupedProducts(SALES, [], ["all"], "2026-10-03", "2026-10-03", canViewCost);
   const params: ReportExportParams = {
     presaleRows: [PRESALE],
@@ -68,7 +68,7 @@ function buildBook(canViewCost = false, incomeMovements: ReportExportParams["inc
     groupedProducts,
     regularProducts: groupedProducts,
     tomoProducts: [],
-    paymentBreakdown: buildPaymentBreakdown(SALES, [], ["all"], "2026-10-03", "2026-10-03"),
+    paymentBreakdown: { ...buildPaymentBreakdown(SALES, [], ["all"], "2026-10-03", "2026-10-03"), ...(usd > 0 ? { usd } : {}) },
     invReport: null, topReport: null, custReport: null,
     from: "2026-10-03", to: "2026-10-03", today: "2026-10-03",
     activeTab: "ventas", canViewCost, ivaRate: 0.16,
@@ -105,6 +105,28 @@ const formula = (ws: ExcelJS.Worksheet, r: number, c: number): string | undefine
   const v = ws.getCell(r, c).value;
   return v && typeof v === "object" && "formula" in v ? v.formula : undefined;
 };
+
+describe("Excel — dólares recibidos en el Resumen (2026-12-07)", () => {
+  it("con dólares: fila informativa a la derecha, sin fórmula", () => {
+    const ws = sheet(buildBook(true, [], [], 35), "Resumen");
+    const at = find(ws, "Dólares recibidos:");
+    expect(text(ws, at.row, at.col + 1)).toBe("US$35");
+    expect(text(ws, at.row, at.col + 2)).toBe("(ya incluidos en Efectivo)");
+    expect(formula(ws, at.row, at.col + 1)).toBeUndefined();
+  });
+
+  it("sin dólares: no aparece", () => {
+    const ws = sheet(buildBook(true), "Resumen");
+    expect(() => find(ws, "Dólares recibidos:")).toThrow();
+  });
+
+  it("los totales no cambian con o sin dólares", () => {
+    const sin = sheet(buildBook(true), "Resumen");
+    const con = sheet(buildBook(true, [], [], 35), "Resumen");
+    const fin = find(sin, "TOTALES FINALES:");
+    for (let c = 1; c <= 8; c++) expect(result(con, fin.row, c)).toEqual(result(sin, fin.row, c));
+  });
+});
 
 describe("Excel de Ventas en pestañas", () => {
   it("arma 5 pestañas: Resumen · Efectivo · Tarjeta · Transferencias · Preventas", () => {

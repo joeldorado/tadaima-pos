@@ -16,6 +16,9 @@ class TransferResource extends JsonResource
             'user_id'           => $this->user_id,
             'status'            => $this->status,
             'notes'             => $this->notes,
+            // «En tránsito» (2026-12-07): las piezas ya salieron del origen.
+            'stock_out_at'      => $this->stock_out_at?->toISOString(),
+            'in_transit'        => $this->isInTransit(),
 
             'from_warehouse' => $this->when(
                 $this->relationLoaded('fromWarehouse') && $this->fromWarehouse,

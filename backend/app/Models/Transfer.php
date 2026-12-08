@@ -14,7 +14,22 @@ class Transfer extends Model
 
     protected $fillable = [
         'from_warehouse_id', 'to_warehouse_id', 'user_id', 'status', 'notes',
+        'stock_out_at',
     ];
+
+    protected $casts = [
+        'stock_out_at' => 'datetime',
+    ];
+
+    /**
+     * «En tránsito» (2026-12-07): pendiente y sus piezas YA salieron de la
+     * tienda origen. Un pendiente con `stock_out_at` NULL es anterior al cambio:
+     * su stock sigue en el origen hasta que se reciba.
+     */
+    public function isInTransit(): bool
+    {
+        return $this->status === self::STATUS_PENDING && $this->stock_out_at !== null;
+    }
 
     public function fromWarehouse(): BelongsTo
     {

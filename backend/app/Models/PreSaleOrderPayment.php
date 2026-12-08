@@ -13,11 +13,18 @@ class PreSaleOrderPayment extends Model
         'pre_sale_order_id', 'amount', 'payment_method_id', 'cashier_id', 'notes',
         // Preventa con Tarjeta y Mixto (2026-11-23, autorizado por Pier).
         'terminal_id', 'commission_amount', 'delivery_id',
+        // Dólares + pesos en Efectivo (2026-12-07): efectivo recibido del ticket,
+        // igual que en `sales`. Ver App\Support\PresaleCash.
+        'cash_received_usd', 'exchange_rate', 'cash_received', 'change_amount',
     ];
 
     protected $casts = [
         'amount'            => 'float',
         'commission_amount' => 'float',
+        'cash_received_usd' => 'float',
+        'exchange_rate'     => 'float',
+        'cash_received'     => 'float',
+        'change_amount'     => 'float',
         'created_at'        => 'datetime',
     ];
 

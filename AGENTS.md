@@ -176,6 +176,21 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   carritos guardados: es el monto capturado.
 - **Dólares:** los USD recibidos se quedan íntegros en el cajón y el cambio siempre es
   en pesos; el corte separa esperado en pesos y en dólares.
+- **Dólares + pesos en preventas (2026-12-07, pedido de Joel; Ruben lo valida).** Dólares y pesos
+  en el mismo cobro valen igual en productos, tomos, anticipos, liquidaciones de folio y mesas que
+  mezclan todo. Solo con **Efectivo** de un método: el Mixto sigue sin dólares.
+  - **Los dólares son del ticket:** un cobro de Caja = un «recibí US$X + $Y, cambio $Z», guardado en
+    UN registro para que el corte los cuente una vez: la **venta** si la mesa la tiene (como siempre);
+    si no, el pago en efectivo de la **liquidación** del folio; si no, el del **anticipo** de la
+    preventa nueva. Lo decide `ticketCashBlock` en `landing/src/lib/mixedCheckout.ts`.
+  - **Base:** `pre_sale_order_payments` tiene `cash_received_usd`, `exchange_rate`, `cash_received`,
+    `change_amount` (nullable, mismos tipos que en `sales`). Reglas en `App\Support\PresaleCash`:
+    dólares exigen TC y un pago en efectivo; con Tarjeta, Transferencia o Mixto → 422.
+  - **Corte:** `expected_usd`, `usd_mxn_equiv`, `expected_cash_mxn` y `total_usd_received` suman ventas
+    **y** pagos de preventa (`ReportsController::cash`). Antes, una mesa solo de preventa pagada con
+    dólares descuadraba las dos monedas. Reportes («incluye N USD») y el Excel (fila informativa
+    «Dólares recibidos» del Resumen, fuera de fórmulas) también los cuentan.
+  - La app móvil no manda los campos nuevos y sigue igual. Pagos de preventa anteriores: en null.
 
 ### Caja y cortes
 - **Una caja por persona** (ADR-017): cada usuario abre y cierra su propio turno.
@@ -277,9 +292,44 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     en 0 y dejaba guardar; si la carga falla lo dice, con «Reintentar», y guardar no cambia stock), espera a
     que el stock se guarde antes de decir «actualizado» y, si un almacén falla, deja el modal abierto con el
     número real y avisa cuál fue.
-  - Lo que sigue igual (uso, no falla): un traslado mueve stock hasta que la otra tienda da «Recibir»; sumar
-    a mano lo que llegó y luego recibir el traslado lo cuenta doble. «En tránsito» al crear el traslado y un
-    botón «Entrada» que sume son ideas pendientes (decisión de Pier).
+  - Lo que sigue igual (uso, no falla): sumar a mano lo que llegó y luego recibir el traslado lo cuenta
+    doble (hay aviso, ver abajo). Un botón «Entrada» que sume es idea pendiente (decisión de Pier).
+- **Avisos contra el doble conteo de un traslado (2026-12-07, pedido de Joel):** son avisos, **no candados**
+  (a veces sí llega mercancía aparte del traslado). El servidor solo lee; `complete` y el guardado de stock
+  no revisan nada de esto.
+  - **Al subir stock a mano:** «Stock» (QuickStock), «Editar producto» y «Editar tomo» muestran el letrero
+    «Viene un traslado en camino» si el producto tiene un traslado PENDIENTE hacia esa tienda
+    (`GET /products/{id}/incoming-transfers`, `useIncomingTransfers`, `IncomingTransferNotice`). Si además el
+    guardado SUBE el stock de esa tienda en neto, pregunta antes de guardar. Pasar piezas de Bodega a Piso da
+    neto 0 y no pregunta.
+  - **Al dar «Recibir»:** Traslados consulta `GET /transfers/{id}/receive-preview`; si a algún producto del
+    traslado ya le sumaron stock a mano en la tienda destino desde que se pidió (neto de `ajuste` + `entrada`
+    > 0), la pregunta de «Recibir» los lista y advierte que quedarían contados dos veces.
+  - Lógica pura y textos en `landing/src/lib/transferAlerts.ts` (con tests); servidor en
+    `App\Services\TransferAlertService`. Si la consulta del aviso falla, no hay aviso y todo sigue igual.
+    Administración → Inventario y la app móvil no tienen el aviso.
+- **Traslado «en tránsito» (2026-12-07, pedido de la tienda, OK de Joel):** al **crear** el traslado las
+  piezas salen de la tienda origen (piso primero, luego bodega) y ya no se venden ahí; entran al destino al
+  dar «Recibir». Antes todo se movía hasta «Recibir» y el origen seguía vendiendo piezas que ya iban en camino.
+  - **Solo salen al crear si lo crea el admin o el gerente de la tienda ORIGEN** (`TransferController::store`).
+    Una solicitud hecha desde otra tienda (la B le pide a la A) no le quita stock a nadie: queda «Pendiente»
+    y todo se mueve al recibir, como antes. Si no, un gerente dejaría sin stock vendible a otra tienda con
+    solo pedirle un traslado. No lo abras a cualquier gerente sin hablarlo con Joel.
+  - **Crear:** sin stock suficiente en el origen → 422 con los productos que faltan y no se crea nada. De qué
+    almacén salió cada renglón queda en `transfer_item_sources`.
+  - **Recibir:** solo mete al destino; ya no depende del stock que quede en el origen.
+  - **Cancelar:** regresa cada pieza al almacén de donde salió (movimiento con referencia
+    `TRASLADO-{id}-CANCELADO`). Cancela el admin, el gerente que lo creó y, desde este cambio, el gerente de
+    la tienda ORIGEN (son sus piezas las apartadas). La web pregunta antes de cancelar.
+  - **Solicitudes y traslados pendientes de antes** (`transfers.stock_out_at` NULL): todo se mueve al
+    recibir y cancelar no toca stock. No hay backfill a propósito. La pantalla los muestra «Pendiente»; los
+    que ya sacaron el stock, «En tránsito» (`in_transit` del Resource).
+  - Las piezas en tránsito no están en ningún almacén: no salen en existencias de ninguna tienda hasta que
+    se reciben. Se ven en Traslados y en el Historial del producto («Traslado enviado»).
+  - Servidor: `TransferService` (consultas por lote: un traslado trae 70+ productos y cada consulta es un
+    viaje, regla 12). Pantalla: `landing/src/lib/transferTransit.ts` (puro, con tests). La app móvil usa los
+    mismos endpoints, así que también saca el stock al crear; aún dice «Pendiente» y no enseña «Cancelar» al
+    gerente de la tienda origen (repo aparte).
 
 - **Historial de stock por producto (2026-11-19, pedido de Tadaima Tijuana):** botón «Historial» en el
   detalle de producto/tomo (Productos) y en el producto elegido de Existencias por Tienda. Muestra cada

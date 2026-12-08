@@ -120,6 +120,7 @@ describe("movementLabel", () => {
     expect(movementLabel("apartado_cancelado", "APARTADO-CANCELADO-5", 1)).toBe("Apartado cancelado");
     expect(movementLabel("transferencia", "PAQ-3", -2)).toBe("Paquete: sale");
     expect(movementLabel("transferencia", "TRASLADO-9", 2)).toBe("Traslado recibido");
+    expect(movementLabel("transferencia", "TRASLADO-9-CANCELADO", 2)).toBe("Traslado cancelado (regresa)");
     expect(movementLabel("devolucion", "BORRADO-CORTE-4", 1)).toBe("Corte borrado (regresa)");
     expect(movementLabel("algo_nuevo", null, 0)).toBe("algo_nuevo");
   });

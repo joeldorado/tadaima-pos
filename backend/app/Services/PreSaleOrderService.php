@@ -10,6 +10,7 @@ use App\Models\PreSaleOrderItem;
 use App\Models\PreSaleOrderLog;
 use App\Models\PreSaleOrderPayment;
 use App\Support\PreSaleAudit;
+use App\Support\PresaleCash;
 use App\Support\PresaleItemDiscount;
 use App\Support\PresalePayments;
 use Illuminate\Support\Facades\DB;
@@ -78,6 +79,8 @@ class PreSaleOrderService
                 isset($data['advance_amount']) ? (float) $data['advance_amount'] : null,
                 isset($data['payment_method_id']) ? (int) $data['payment_method_id'] : null,
             );
+            // Dólares + pesos (2026-12-07): el efectivo recibido va en el pago en efectivo.
+            $advancePayments = PresaleCash::attach($data, $advancePayments);
             $advanceAmount = PresalePayments::total($advancePayments);
             $totalPrice = 0.0;
             foreach ($items as $line) {
@@ -149,6 +152,7 @@ class PreSaleOrderService
                     'commission_amount' => $p['commission_amount'],
                     'cashier_id'        => $userId,
                     'notes'             => 'Anticipo inicial',
+                    ...PresaleCash::columns($p),
                 ]);
             }
 
@@ -253,6 +257,7 @@ class PreSaleOrderService
             'commission_amount' => $data['commission_amount'] ?? 0,
             'cashier_id'        => $userId,
             'notes'             => $data['notes'] ?? null,
+            ...PresaleCash::columns($data),
         ]);
 
         PreSaleOrderLog::create([
@@ -335,8 +340,9 @@ class PreSaleOrderService
         ?array $payment = null,
         ?array $itemDiscounts = null,
         ?array $payments = null,
+        ?array $cash = null,
     ): PreSaleOrder {
-        return DB::transaction(function () use ($order, $userId, $notes, $itemIds, $payment, $itemDiscounts, $payments) {
+        return DB::transaction(function () use ($order, $userId, $notes, $itemIds, $payment, $itemDiscounts, $payments, $cash) {
             $order = PreSaleOrder::lockForUpdate()->find($order->id);
 
             if ($order->status !== PreSaleOrder::STATUS_READY) {
@@ -389,7 +395,7 @@ class PreSaleOrderService
                 $items = $items->fresh(['catalog:id,product_name,status']);
             }
 
-            $paymentRows = $tracked ? $this->chargeDelivery($order, $payment, $payments, $userId) : [];
+            $paymentRows = $tracked ? $this->chargeDelivery($order, $payment, $payments, $userId, $cash ?? []) : [];
 
             // `payment_id` = el primer pago (compatibilidad); en Mixto todos
             // quedan ligados por `pre_sale_order_payments.delivery_id`.
@@ -560,13 +566,15 @@ class PreSaleOrderService
      * @param  array<int, array<string, mixed>>|null  $payments
      * @return list<PreSaleOrderPayment>
      */
-    private function chargeDelivery(PreSaleOrder $order, ?array $payment, ?array $payments, int $userId): array
+    private function chargeDelivery(PreSaleOrder $order, ?array $payment, ?array $payments, int $userId, array $cash = []): array
     {
         $rows = PresalePayments::normalize(
             $payments,
             isset($payment['amount']) ? (float) $payment['amount'] : null,
             isset($payment['payment_method_id']) ? (int) $payment['payment_method_id'] : null,
         );
+        // Dólares + pesos (2026-12-07): el efectivo recibido va en el pago en efectivo.
+        $rows = PresaleCash::attach($cash, $rows);
         $amount = PresalePayments::total($rows);
         if ($amount <= 0) {
             return [];

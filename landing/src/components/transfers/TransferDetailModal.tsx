@@ -35,7 +35,7 @@ export function TransferDetailModal({
   transfer, canReceive, canCancel, busy, onClose, onReceive, onCancel,
 }: TransferDetailModalProps) {
   const [query, setQuery] = useState("");
-  const status = getStatusInfo(transfer.status);
+  const status = getStatusInfo(transfer);
   const StatusIcon = status.icon;
   const summary = summarizeTransferItems(transfer.items);
   const visible = useMemo(() => filterTransferItems(transfer.items, query), [transfer.items, query]);

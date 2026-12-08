@@ -60,6 +60,8 @@ export const queryKeys = {
   transfers: {
     all: ['transfers'] as const,
     list: (params?: Record<string, unknown>) => ['transfers', 'list', params ?? {}] as const,
+    /** Traslados pendientes hacia la tienda con este producto (aviso al subir stock). */
+    incoming: (productId: number) => ['transfers', 'incoming', productId] as const,
   },
   supplies: {
     all: ['supplies'] as const,

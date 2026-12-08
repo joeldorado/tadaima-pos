@@ -201,6 +201,8 @@ class PreSaleOrdersController extends Controller
                                    $request->validated()['payment'] ?? null,
                                    $request->validated()['item_discounts'] ?? null,
                                    $request->validated()['payments'] ?? null,
+                                   // Dólares + pesos (2026-12-07): PresaleCash lee solo sus 4 campos.
+                                   $request->validated(),
                                ),
                 'expired'   => $this->service->expire($order, $request->user()->id, $notes),
                 'cancelled' => $this->service->cancel($order, $request->user()->id, $notes),

@@ -716,13 +716,31 @@ export interface PreSalePaymentInput {
   terminal_id?: number
 }
 
+/**
+ * Efectivo que entregó el cliente en el ticket (2026-12-07): dólares + pesos y
+ * el cambio, en MXN salvo `cash_received_usd`. Mismos campos que una venta. Los
+ * dólares son del TICKET: viajan en un solo bloque (la venta si la mesa la
+ * tiene; si no, la liquidación del folio; si no, el anticipo) y solo con
+ * Efectivo (nunca en Mixto).
+ */
+export interface CashReceivedInput {
+  /** Dólares físicos recibidos. */
+  cash_received_usd?: number
+  /** Tipo de cambio USD→MXN usado (obligatorio con dólares). */
+  exchange_rate?: number
+  /** Efectivo total entregado en MXN (incluye los dólares × TC). */
+  cash_received?: number
+  /** Cambio devuelto en pesos. */
+  change_amount?: number
+}
+
 export interface MixedCheckoutInput {
   store_id: number
   register_session_id: number
   /** Obligatorio si viaja `new_order`. */
   customer_id?: number
   /** Folio cargado que se entrega: partidas de hoy, su cobro y sus descuentos. */
-  liquidation?: {
+  liquidation?: CashReceivedInput & {
     pre_sale_order_id: number
     /** Obligatorio aquí (en `PATCH …/status` es opcional): las piezas que se entregan hoy. */
     item_ids: number[]
@@ -743,7 +761,7 @@ export interface MixedCheckoutInput {
     change_amount?: number
   }
   /** Preventa nueva de la misma mesa; el servidor la liga a la venta. */
-  new_order?: {
+  new_order?: CashReceivedInput & {
     items: CreatePreSaleOrderInput['items']
     advance_amount?: number
     payment_method_id?: number
@@ -1134,6 +1152,14 @@ export interface PreSaleOrderPayment {
   commission_amount?: number
   /** Entrega que liquidó este pago; en Mixto son dos pagos con la misma entrega. */
   delivery_id?: number | null
+  /**
+   * Efectivo del ticket (2026-12-07): solo en el pago que lo guarda; null en los
+   * demás y en los pagos anteriores.
+   */
+  cash_received_usd?: number | null
+  exchange_rate?: number | null
+  cash_received?: number | null
+  change_amount?: number | null
 }
 
 export interface PreSaleOrderLog {
@@ -1206,7 +1232,7 @@ export interface GetPreSaleOrdersParams {
   page?: number
 }
 
-export interface CreatePreSaleOrderInput {
+export interface CreatePreSaleOrderInput extends CashReceivedInput {
   store_id: number
   customer_id: number
   items: Array<{
@@ -1228,7 +1254,7 @@ export interface AddPreSaleOrderPaymentInput {
   notes?: string
 }
 
-export interface UpdatePreSaleOrderStatusInput {
+export interface UpdatePreSaleOrderStatusInput extends CashReceivedInput {
   status: 'ready' | 'delivered' | 'expired' | 'cancelled'
   pickup_deadline?: string
   notes?: string

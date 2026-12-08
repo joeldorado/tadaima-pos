@@ -18,6 +18,10 @@ export interface Transfer {
   user_id: number
   status: 'pending' | 'completed' | 'cancelled'
   notes: string | null
+  /** Cuándo salieron las piezas de la tienda origen. null = traslado anterior a «en tránsito». */
+  stock_out_at?: string | null
+  /** Pendiente y sus piezas ya salieron del origen (2026-12-07). */
+  in_transit?: boolean
   from_warehouse: { id: number; name: string; store_id?: number } | null
   to_warehouse: { id: number; name: string; store_id?: number } | null
   user: { id: number; name: string } | null
@@ -41,6 +45,38 @@ export interface CreateTransferPayload {
   to_warehouse_id: number
   notes?: string
   items: Array<{ product_id: number; quantity: number }>
+}
+
+/** Traslado PENDIENTE que trae un producto hacia una tienda (aviso al subir stock a mano). */
+export interface IncomingTransfer {
+  transfer_id: number
+  /** Folio del traslado: `TRASLADO-48`. */
+  reference: string
+  /** Piezas de ese producto en el traslado. */
+  quantity: number
+  to_warehouse_id: number
+  to_store_id: number | null
+  to_store_name: string | null
+  from_store_id: number | null
+  from_store_name: string | null
+  requested_by: string | null
+  created_at: string | null
+}
+
+/** Producto de un traslado al que ya le sumaron stock a mano en la tienda destino. */
+export interface TransferManualIncrease {
+  product_id: number
+  product_name: string
+  sku: string | null
+  /** Neto sumado a mano en la tienda destino desde que se pidió el traslado. */
+  added: number
+  /** Piezas de ese producto que trae el traslado. */
+  transfer_quantity: number
+  last_at: string | null
+}
+
+export interface TransferReceivePreview {
+  manual_increases: TransferManualIncrease[]
 }
 
 // ─── Endpoints ────────────────────────────────────────────────────────────────
@@ -79,5 +115,23 @@ export async function cancelTransfer(id: number): Promise<Transfer> {
 
 export async function getTransferItems(id: number): Promise<TransferItem[]> {
   const response = await apiClient.get<TransferItem[]>(`/transfers/${id}/items`)
+  return response.data
+}
+
+/**
+ * Traslados pendientes que traen este producto hacia la tienda del usuario
+ * (admin: todas, o `storeId`). Solo lectura.
+ */
+export async function getIncomingTransfers(productId: number, storeId?: number): Promise<IncomingTransfer[]> {
+  const response = await apiClient.get<IncomingTransfer[]>(
+    `/products/${productId}/incoming-transfers`,
+    storeId !== undefined ? { params: { store_id: storeId } } : {},
+  )
+  return response.data
+}
+
+/** Antes de «Recibir»: productos a los que ya les sumaron stock a mano en el destino. */
+export async function getTransferReceivePreview(id: number): Promise<TransferReceivePreview> {
+  const response = await apiClient.get<TransferReceivePreview>(`/transfers/${id}/receive-preview`)
   return response.data
 }

@@ -12,6 +12,9 @@ import { isAdmin as isAdminRole } from '@/lib/permisos'
 import { CategoryMultiPicker } from '@/components/products/CategoryMultiPicker'
 import { DeleteProductModal } from '@/components/products/DeleteProductModal'
 import { stockChangedInfo, stockEditsFromRecord } from '@/lib/stockEdits'
+import { incomingHitBySave, stockRaiseConfirmMessage } from '@/lib/transferAlerts'
+import { useIncomingTransfers } from '@/hooks/useIncomingTransfers'
+import { IncomingTransferNotice } from '@/components/inventory/IncomingTransferNotice'
 import { generateBarcode } from '@/lib/barcode'
 import { PRICE_FORM_LABELS } from '@/lib/priceLevels'
 import { costFromMargin, initialMarginInput, marginPayload, parseMarginPct } from '@/lib/mangaMargin'
@@ -138,6 +141,9 @@ export function MangaEditModal({
   const [allWarehouses, setAllWarehouses] = useState<Warehouse[]>([])
   const [pendingAddWh,  setPendingAddWh]  = useState<number | ''>('')
   const [pendingAddQty, setPendingAddQty] = useState('')
+  // Traslados pendientes que traen este tomo hacia la tienda: aviso para no
+  // sumar a mano lo que entra con «Recibir» (lib/transferAlerts).
+  const incoming = useIncomingTransfers(manga.id)
 
   useEffect(() => {
     setInvLoading(true)
@@ -206,6 +212,16 @@ export function MangaEditModal({
   const handleSave = useCallback(async () => {
     if (!nombreOk) { setError('La serie es obligatoria.'); return }
     if (!precioOk) { setError('El precio público es obligatorio.'); return }
+    // Inventario: solo los almacenes que el usuario cambió, cada uno con lo
+    // que la pantalla veía. Antes viajaban todos en cada guardado y cambiar
+    // el precio pisaba una venta o un traslado recibido mientras tanto.
+    const stockEdits = stockEditsFromRecord(initialQuantities, quantities)
+    // Sube stock con un traslado en camino hacia esa tienda: se pregunta
+    // antes, porque sumarlo aquí y luego dar «Recibir» lo cuenta dos veces.
+    const incomingHits = incomingHitBySave(incoming, stockEdits, warehouseId =>
+      allWarehouses.find(w => w.id === warehouseId)?.store?.id
+        ?? inventory.find(i => i.warehouse_id === warehouseId)?.warehouse?.store?.id)
+    if (incomingHits.length > 0 && !window.confirm(stockRaiseConfirmMessage(manga.name, incomingHits))) return
     setSaving(true); setError(null)
     const toPrice = (v: string) => v.trim() !== '' ? parseFloat(v) : null
     try {
@@ -230,10 +246,6 @@ export function MangaEditModal({
         await uploadMangaImage(manga.id, imageFile).catch(() => {})
       }
 
-      // Inventario: solo los almacenes que el usuario cambió, cada uno con lo
-      // que la pantalla veía. Antes viajaban todos en cada guardado y cambiar
-      // el precio pisaba una venta o un traslado recibido mientras tanto.
-      const stockEdits = stockEditsFromRecord(initialQuantities, quantities)
       await Promise.all(
         stockEdits.map(edit => updateMangaInventory(manga.id, edit.warehouseId, edit.quantity, edit.expected))
       )
@@ -248,7 +260,7 @@ export function MangaEditModal({
     } finally {
       setSaving(false)
     }
-  }, [nombre, categoryIds, volNum, editorial, isbn, genero, precioPublico, margenPct, active, prices, quantities, initialQuantities, imageFile, manga.id, nombreOk, precioOk, onSuccess])
+  }, [nombre, categoryIds, volNum, editorial, isbn, genero, precioPublico, margenPct, active, prices, quantities, initialQuantities, imageFile, manga.id, manga.name, nombreOk, precioOk, onSuccess, incoming, allWarehouses, inventory])
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -508,6 +520,7 @@ export function MangaEditModal({
             {/* ── TAB: Inventario ─────────────────────────────────────────── */}
             {tab === 'inventario' && (
               <div className="space-y-3">
+                <IncomingTransferNotice transfers={incoming} showStore={restrictedStoreId == null} />
                 {/* Selector "Agregar tienda": carga warehouses disponibles que no
                     están aún asignadas a este manga. Decisión Joel 2026-05-25:
                     sin esto solo se podía editar stock de tiendas existentes,

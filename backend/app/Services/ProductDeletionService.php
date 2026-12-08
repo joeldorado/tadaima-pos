@@ -80,7 +80,9 @@ final class ProductDeletionService
             );
         }
         if ($transfersPending > 0) {
-            $warnings[] = "{$transfersPending} traslado(s) pendiente(s) incluyen este producto: la línea desaparecería del traslado sin aviso.";
+            $inTransit = $this->inTransitQuantity($product);
+            $warnings[] = "{$transfersPending} traslado(s) pendiente(s) incluyen este producto: la línea desaparecería del traslado sin aviso."
+                .($inTransit > 0 ? ' '.rtrim(rtrim(number_format($inTransit, 2, '.', ''), '0'), '.').' pieza(s) en tránsito se pierden.' : '');
         }
         if ($catalogs > 0) {
             $warnings[] = "Es el producto ligado a {$catalogs} catálogo(s) de preventa: el catálogo queda sin producto (los folios no se tocan).";
@@ -303,6 +305,17 @@ final class ProductDeletionService
             ->where('t.status', Transfer::STATUS_PENDING)
             ->distinct()
             ->count('t.id');
+    }
+
+    /** Piezas del producto que ya salieron de una tienda y aún no se reciben en otra (traslados «en tránsito»). */
+    private function inTransitQuantity(Product $product): float
+    {
+        return (float) DB::table('transfer_item_sources as tis')
+            ->join('transfer_items as ti', 'ti.id', '=', 'tis.transfer_item_id')
+            ->join('transfers as t', 't.id', '=', 'ti.transfer_id')
+            ->where('ti.product_id', $product->id)
+            ->where('t.status', Transfer::STATUS_PENDING)
+            ->sum('tis.quantity');
     }
 
     /** Artículos de folios abiertos que apuntan al producto directo o vía su catálogo de preventa. */
