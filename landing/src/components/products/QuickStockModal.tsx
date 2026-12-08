@@ -8,6 +8,9 @@ import type { Warehouse, InventoryItem, MangaInventoryItem } from "@tadaima/api"
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateStockQueries } from "@/lib/stockCaches";
 import { stockChangedInfo } from "@/lib/stockEdits";
+import { incomingForStore, incomingHitBySave, stockRaiseConfirmMessage } from "@/lib/transferAlerts";
+import { useIncomingTransfers } from "@/hooks/useIncomingTransfers";
+import { IncomingTransferNotice } from "@/components/inventory/IncomingTransferNotice";
 import { useAuth } from "@tadaima/auth";
 import { isAdmin as isAdminRole } from "@/lib/permisos";
 import { warehouseTypeLabel } from "@/lib/warehouse";
@@ -51,6 +54,9 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
   // Admin ve todas las tiendas y puede mover stock entre cualquiera.
   const isAdmin = isAdminRole(user?.roles);
   const restrictedStoreId = !isAdmin ? (user?.store_id ?? null) : null;
+  // Traslados pendientes que traen este producto hacia la tienda: aviso para
+  // no sumar a mano lo que entra con «Recibir» (lib/transferAlerts).
+  const incoming = useIncomingTransfers(productId);
   const [loading, setLoading]   = useState(true);
   const [saving, setSaving]     = useState(false);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -224,6 +230,15 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
       return;
     }
 
+    // Sube stock con un traslado en camino hacia esa tienda: se pregunta
+    // antes, porque sumarlo aquí y luego dar «Recibir» lo cuenta dos veces.
+    const incomingHits = incomingHitBySave(
+      incoming,
+      diffs.map(d => ({ warehouseId: d.whId, quantity: d.qty, expected: d.expected })),
+      whId => warehouses.find(w => w.id === whId)?.store?.id,
+    );
+    if (incomingHits.length > 0 && !window.confirm(stockRaiseConfirmMessage(productName, incomingHits))) return;
+
     setSaving(true);
     try {
       await Promise.all(diffs.map(d =>
@@ -314,6 +329,7 @@ export function QuickStockModal({ productId, productName, kind = "product", onCl
             </div>
           ) : (
             <>
+              <IncomingTransferNotice transfers={incomingForStore(incoming, headerStoreId)} />
               {/* Tabs (solo cuando hay traspaso disponible: Exhibición + Bodega) */}
               {canShowMove && (
                 <div style={{ display: "flex", gap: 4, padding: 4, borderRadius: 12, background: "var(--td-card-bg)", border: "1px solid var(--td-card-border)" }}>

@@ -11,8 +11,10 @@ use Tests\Feature\Concerns\BuildsBundleWorld;
 use Tests\TestCase;
 
 /**
- * Traslados (2026-10-26, Ruben): al recibir, el origen es la TIENDA: se descuenta
- * del piso (Exhibición) primero y lo que falte de Bodega, con un movimiento por almacén.
+ * Traslados (2026-10-26, Ruben): el origen es la TIENDA: se descuenta del piso
+ * (Exhibición) primero y lo que falte de Bodega, con un movimiento por almacén.
+ * Desde 2026-12-07 ese descuento pasa al CREAR el traslado («en tránsito», ver
+ * TransferInTransitTest); aquí se revisa el resultado final ya recibido.
  */
 class TransferPisoBodegaTest extends TestCase
 {
@@ -77,7 +79,12 @@ class TransferPisoBodegaTest extends TestCase
     {
         $this->stock($this->p, $this->exhA, 1);
         $this->stock($this->p, $this->bodA, 1);
-        $this->trasladar(3)->assertStatus(422);
+        // Ya no llega a «Recibir»: sin stock suficiente el traslado no se crea.
+        $this->actingAs($this->admin)->postJson('/api/v1/transfers', [
+            'from_warehouse_id' => $this->exhA->id,
+            'to_warehouse_id' => $this->exhB->id,
+            'items' => [['product_id' => $this->p->id, 'quantity' => 3]],
+        ])->assertStatus(422);
 
         $this->assertSame(1.0, $this->qty($this->p, $this->exhA));
         $this->assertSame(1.0, $this->qty($this->p, $this->bodA));

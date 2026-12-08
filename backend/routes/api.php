@@ -149,6 +149,8 @@ Route::middleware([ApiBurstGuard::class, 'auth:sanctum', ThrottleApi::class . ':
         Route::post('/',                       [TransferController::class, 'store']);
         Route::get('{transfer}',               [TransferController::class, 'show']);
         Route::get('{transfer}/items',         [TransferController::class, 'items']);
+        // Antes de «Recibir» (2026-12-07): productos a los que ya les sumaron stock a mano.
+        Route::get('{transfer}/receive-preview', [TransferController::class, 'receivePreview']);
         Route::put('{transfer}/complete',      [TransferController::class, 'complete']);
         Route::put('{transfer}/cancel',        [TransferController::class, 'cancel']);
     });
@@ -174,6 +176,8 @@ Route::middleware([ApiBurstGuard::class, 'auth:sanctum', ThrottleApi::class . ':
         // Historial de stock (2026-11-19): movimientos + stock actual por almacén.
         // Módulo aparte: /inventory/movements no cambia (app móvil).
         Route::get('stock-history',              [ProductStockHistoryController::class, 'show']);
+        // Traslados pendientes hacia la tienda con este producto (2026-12-07): aviso al subir stock a mano.
+        Route::get('incoming-transfers',         [TransferController::class, 'incomingForProduct']);
         // Images
         Route::post('images/upload',             [ProductController::class, 'uploadImage']);
         Route::post('images',                    [ProductController::class, 'addImage']);

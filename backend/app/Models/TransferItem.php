@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TransferItem extends Model
 {
@@ -29,5 +30,11 @@ class TransferItem extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    /** De qué almacenes salieron las piezas (solo traslados «en tránsito»). */
+    public function sources(): HasMany
+    {
+        return $this->hasMany(TransferItemSource::class);
     }
 }

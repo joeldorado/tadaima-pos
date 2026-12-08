@@ -211,11 +211,15 @@
             "items": [
               {
                 "title": "Solicitar el traslado",
-                "detail": "Eliges producto, cantidad y tiendas origen/destino. Queda “pendiente” hasta que se confirme."
+                "detail": "Eliges producto, cantidad y tiendas origen/destino. Si lo crea la tienda que envía (o un admin), las piezas salen de su inventario en ese momento (ya no se pueden vender ahí) y el traslado queda “En tránsito” hasta que la otra tienda lo reciba; si no le alcanza el stock, el traslado no se crea. Si lo pide otra tienda, queda “Pendiente” como solicitud y las piezas no se mueven hasta que se reciba."
               },
               {
                 "title": "Recibir en la tienda destino",
-                "detail": "Cuando llega la mercancía, el gerente de la tienda que recibe entra a Traslados, busca la tarjeta con la etiqueta “Por recibir” y da “Recibir”: en ese momento el stock sale del origen y entra al destino. El admin también puede recibir, o usar “Completar ahora” para mover el stock sin que el destino tenga que aceptar."
+                "detail": "Cuando llega la mercancía, el gerente de la tienda que recibe entra a Traslados, busca la tarjeta con la etiqueta “Por recibir” y da “Recibir”: en ese momento las piezas entran al inventario del destino. El admin también puede recibir, o usar “Completar ahora” para mover el stock sin que el destino tenga que aceptar."
+              },
+              {
+                "title": "Cancelar si no se va a enviar",
+                "detail": "“Cancelar” regresa las piezas al inventario de la tienda origen, al mismo almacén de donde salieron. Cancela el admin, el gerente que creó el traslado o el gerente de la tienda origen."
               }
             ]
           },
