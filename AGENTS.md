@@ -8,7 +8,7 @@
 > Detalle adicional: [`CLAUDE.md`](CLAUDE.md) (comandos y arquitectura del frontend) y
 > [`backend/AGENTS.md`](backend/AGENTS.md) (API, ADRs y referencia de endpoints).
 >
-> Última revisión: 2026-12-07.
+> Última revisión: 2026-12-08.
 
 ---
 
@@ -726,6 +726,23 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   consulta; la lista solo se recarga al cambiar tienda origen o destino, de a 3
   (`lib/transferStock.ts`). Una pantalla que dispare N consultas en paralelo puede tumbar Caja de todas
   las tiendas: limita la concurrencia.
+- **El POS no se traduce y tiene su pantalla de error** (2026-12-08, Caja Centro: pantalla negra con
+  «Failed to execute 'insertBefore' on 'Node'» después de cobrar con tarjeta). No era un import: `index.html`
+  decía `lang="en"`, Edge tradujo la página y el traductor cambia los nodos de texto; React truena al
+  actualizar la pantalla.
+  - `landing/index.html` va con `lang="es-MX" translate="no" class="notranslate"` y el meta `google
+    notranslate`. No los quites. No se agrega el parche que «traga» ese error: dejaría totales viejos en
+    pantalla.
+  - Todas las rutas cuelgan de una ruta sin path con `errorElement` (`router/index.tsx`): un fallo al pintar
+    muestra `components/CrashScreen.tsx` (español, «Recargar», aviso de revisar Ventas antes de cobrar otra
+    vez) en vez de la pantalla de desarrollador de React Router. Una dirección que no existe muestra «Esta
+    página no existe». El `ErrorBoundary` de `App.tsx` usa la misma pantalla; por eso `CrashScreen` no usa
+    hooks del router ni contextos.
+  - El fallo queda en `system_logs` con la action `client_error` (Actividad → Sistema, «Error en pantalla»):
+    ruta, error, pista (traductor / versión nueva sin recargar) y arranque del stack. Solo en pantallas con
+    sesión y una vez por minuto por error. Lógica pura en `landing/src/lib/crashReport.ts`.
+  - Cuando la tienda mande una pantalla de error: primero busca el `client_error` de esa hora y revisa en
+    `sales` si la venta quedó, antes de pensar en un import.
 
 ---
 
@@ -737,7 +754,7 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
 cd backend && php artisan test                       # suite SQLite en memoria, no toca prod
 cd backend && vendor/bin/phpunit -c phpunit.pgsql.xml  # si tocaste SQL: Postgres 17 LOCAL
 cd landing && npm run test                           # vitest
-cd landing && npm run check:names                    # nombres sin definir (un import que falta truena en prod)
+cd landing && npm run check:names                    # nombres sin definir (un import que falta truena en prod); el deploy también lo corre
 ```
 
 ⚠️ Nunca apuntes una suite de tests a Supabase ni a ninguna base real: `RefreshDatabase`
@@ -775,6 +792,8 @@ gcloud run services update-traffic tadaima --to-latest --project tadaimapos --re
   carpeta equivocada.
 - Rollback: `gcloud run services update-traffic tadaima --to-revisions <revisión-anterior>=100 --project tadaimapos --region us-east1`.
 - `deploy.sh` está obsoleto (apunta al proyecto viejo): no lo uses.
+- El `Dockerfile` corre `npm run check:names` antes de `vite build` (2026-12-08): si falta un import, el build
+  falla y no sale revisión. No lo quites para «destrabar» un deploy: arregla el nombre.
 - Si el build truena en `composer install` con «your php version (8.x) does not satisfy that requirement»: la
   imagen `composer:2` sube sola de PHP. Desde 2026-11-19 el `Dockerfile` usa `--ignore-platform-req=php` en ese
   paso (el runtime es `php:8.3`). No lo quites; si el runtime cambia de versión, revisa el lock.
