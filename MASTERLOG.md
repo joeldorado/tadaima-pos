@@ -4,6 +4,23 @@
 
 ---
 
+### Sesión 2026-12-08 — El POS ya no se traduce y un fallo de pantalla tiene salida en español (PR #147) — rev tadaima-00196-cub
+
+**Origen:** Tadaima Centro mandó foto y dos videos de una pantalla negra con «Failed to execute 'insertBefore' on 'Node'»: a las 6:20 p.m. después de cobrar con tarjeta, a las 6:58 al bajar el Excel del reporte del día y a las 7:00 al cerrar la caja. Joel pidió revisar logs e imports y aprobó el plan y la promoción.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00194-fac`. Sin migraciones.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00194-fac=100 --project tadaimapos --region us-east1`
+
+- **Causa:** no era un import (`check:names` pasaba en `main`). `landing/index.html` decía `lang="en"` con la app en español; Edge tradujo la página en esa PC y el traductor cambia los nodos de texto, así que React truena al actualizar la pantalla. Prueba: la pantalla de error de React Router salía en español y en el bundle está en inglés; el ícono de traducir se ve en la barra. Reproducido en local simulando el traductor: mismo error y mismo stack.
+- **No se perdió nada:** venta #8451 ($388, Tarjeta Débito) registrada una vez con ticket impreso; el Excel se descargó; `POST /cash/close` 200 a las 7:00:04. Servidor sin errores en toda la tarde.
+- **Arreglo:** `index.html` con `lang="es-MX" translate="no" class="notranslate"` y meta `google notranslate`. Todas las rutas cuelgan de una ruta con `errorElement`: `components/CrashScreen.tsx` (español, «Recargar», aviso de revisar Ventas antes de cobrar otra vez; una dirección que no existe muestra «Esta página no existe»); el `ErrorBoundary` de `App.tsx` usa la misma pantalla. El fallo queda en `system_logs` como `client_error` (Actividad → Sistema), solo con sesión y una vez por minuto por error; lógica en `lib/crashReport.ts`. No se agregó el parche que «traga» el error de `insertBefore` (dejaría totales viejos en pantalla).
+- **Deploy más seguro:** el `Dockerfile` corre `npm run check:names` antes de `vite build`; un import que falta detiene el deploy. Corrió bien en Cloud Build en este deploy.
+- **Validación:** vitest 1,225 ✓ (17 nuevas); `check:names` ✓; type-check 444 = 444; `vite build` ✓; phpunit SQLite 1,173 ✓ (5 omitidos). Navegador local con traductor simulado: antes, pantalla de desarrollador; después, pantalla nueva, «Recargar» regresa a Caja con el carrito y un solo `client_error` guardado. Candidata y dominio: `/`, `/login`, `/caja` y `/tadaimaus/` 200, API 401 sin token, `lang="es-MX" translate="no"` en el HTML, pantalla nueva en el bundle (`index-Bux0Q28z.js`), «Nothing to migrate», sin errores en logs.
+- **Pendientes:** que Centro recargue la PC y confirme que ya no aparece el ícono de traducir ni la pantalla negra (no se probó con el traductor real de Edge, solo simulado). `tadaimaus/index.html` sigue con `lang="en"` a propósito.
+- **En prod 2026-12-08 (Tijuana).**
+
+---
+
 ### Sesión 2026-12-07 (c) — Una preventa cancelada o con entrega revertida ya no resta dos veces en el corte (PR #144) — rev tadaima-00194-fac
 
 **Origen:** al revisar los dólares en preventas salió que cancelar un folio o revertir una entrega restaba el dinero dos veces en el corte. Caso real: PREV-00084 (Macroplaza), corte #114 del 2026-11-13, con $4,200 de sobrante falso. Joel aprobó el arreglo, la corrección de ese corte y el deploy.
