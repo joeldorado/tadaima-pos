@@ -26,7 +26,12 @@ RUN cd tadaimaus && npm install --no-audit --no-fund
 
 COPY landing ./landing
 
-# Build only the web app (skip tsc type-check, vite transpiles TS natively)
+# Nombres sin definir (un import que falta): vite no los ve y truenan en el navegador.
+# El type-check completo arrastra errores viejos, así que aquí solo se revisan esos
+# códigos (landing/scripts/check-names.mjs). Si falla, no sale revisión.
+RUN cd landing && npm run check:names
+
+# Build only the web app (vite transpiles TS natively; el type-check completo no corre)
 RUN cd landing && npx vite build
 
 COPY tadaimaus ./tadaimaus

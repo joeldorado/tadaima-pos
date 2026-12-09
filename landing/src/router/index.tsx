@@ -1,8 +1,9 @@
-import { createBrowserRouter } from 'react-router-dom'
+import { createBrowserRouter, type RouteObject } from 'react-router-dom'
 import { useAuth } from '@tadaima/auth'
 import { canAccessAdmin } from '@tadaima/permissions'
 import { Layout } from '@/layouts/Layout'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
+import { RouteErrorScreen } from '@/components/CrashScreen'
 import { LoginPage } from '@/pages/LoginPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { SellPage } from '@/pages/SellPage'
@@ -42,7 +43,7 @@ const privacyRoute = {
   }),
 }
 
-export const router = createBrowserRouter([
+const appRoutes: RouteObject[] = [
   {
     path: '/login',
     Component: LoginPage,
@@ -104,4 +105,11 @@ export const router = createBrowserRouter([
       { path: 'demo',      Component: DemoWalkthroughPage },
     ],
   },
+]
+
+// Un solo límite de error para TODAS las rutas (2026-12-08): sin él, un fallo al
+// pintar mostraba la pantalla de desarrollador de React Router, en inglés y sin
+// salida. También recibe las direcciones que no existen (404).
+export const router = createBrowserRouter([
+  { errorElement: <RouteErrorScreen />, children: appRoutes },
 ])

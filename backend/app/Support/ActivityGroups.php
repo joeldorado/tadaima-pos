@@ -139,6 +139,8 @@ final class ActivityGroups
         'products.purged_no_stock'        => ['sistema', 'Purga de productos sin stock (comando)'],
         'qz_print_ok'                 => ['impresion', 'Ticket impreso'],
         'qz_print_error'              => ['impresion', 'Error de impresión'],
+        // Una pantalla del POS tronó en el navegador (lo manda CrashScreen, 2026-12-08).
+        'client_error'                => ['sistema',   'Error en pantalla'],
     ];
 
     /**

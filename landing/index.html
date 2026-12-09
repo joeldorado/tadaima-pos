@@ -1,7 +1,11 @@
 <!doctype html>
-<html lang="en">
+<!-- El POS está en español y NO se traduce (2026-12-08): con lang="en" Edge lo traducía solo,
+     el traductor cambia los nodos de texto y React truena al actualizar la pantalla
+     («Failed to execute 'insertBefore' on 'Node'», Caja Centro). No quites translate="no". -->
+<html lang="es-MX" translate="no" class="notranslate">
   <head>
     <meta charset="UTF-8" />
+    <meta name="google" content="notranslate" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' http://127.0.0.1:8000 https://yndrdteeuljxsovvgyue.supabase.co wss://yndrdteeuljxsovvgyue.supabase.co ws://localhost:* wss://localhost:*; img-src 'self' data: blob: https://storage.googleapis.com https://raw.githubusercontent.com;">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
