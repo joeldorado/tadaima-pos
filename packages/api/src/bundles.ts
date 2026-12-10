@@ -6,16 +6,15 @@ import type { BundleKind } from './types'
  *
  * Un paquete ES un renglón de `products` con `product_type = 'bundle'`, así que
  * se vende en Caja como cualquier producto y su foto se maneja con
- * `uploadProductImage()` / `removeProductImage()` de products.ts. El stock del
- * paquete es FÍSICO por tienda: se "arma" descontando piezas de Exhibición o
- * Bodega y se "desarma" regresándolas. El backend calcula cuántos se pueden
- * armar (`availability`) — ninguna pantalla lo recalcula sola.
+ * `uploadProductImage()` / `removeProductImage()` de products.ts.
+ *
+ * Paquetes virtuales (2026-12-09): el paquete NO tiene stock propio. Venderlo
+ * descuenta sus piezas de Exhibición; cuántos se pueden vender en una tienda
+ * (`availability[].sellable`) lo calcula el backend con el stock de las piezas.
+ * Ya no se arman ni desarman (esos endpoints responden 422).
  */
 
-/** De dónde salen las piezas al armar: automático (Exhibición y lo que falte de Bodega) o forzado. */
-export type BundleSource = 'auto' | 'store' | 'bodega'
-
-/** Movimiento del historial: se armaron o se desarmaron paquetes. */
+/** Movimiento del historial viejo (antes del 2026-12-09): se armaron o se desarmaron paquetes. */
 export type BundleAssemblyType = 'armado' | 'desarmado'
 
 /** Niveles de precio del paquete (mismos 5 niveles que un producto normal). */
@@ -52,24 +51,26 @@ export interface BundleComponentAvailability {
   quantity: number
   stock_exhibicion: number
   stock_bodega: number
-  /** Paquetes armables usando solo Exhibición. */
+  /** Paquetes que alcanzan con lo que hay en Exhibición (lo vendible). */
   max_from_exhibicion: number
-  /** Paquetes armables usando Exhibición + Bodega. */
+  /** Paquetes que alcanzarían si se pasa a Exhibición lo de Bodega. */
   max_from_combined: number
-  /** true = este producto es el cuello de botella. */
+  /** true = este producto es el que limita lo que se puede vender. */
   limiting: boolean
 }
 
-/** Cuántos paquetes hay y cuántos se pueden armar en una tienda. */
+/** Cuántos paquetes se pueden vender en una tienda (sale de sus piezas en Exhibición). */
 export interface BundleStoreAvailability {
   store_id: number
   store_name: string
   has_bodega: boolean
-  /** Paquetes ya armados en Exhibición (vendibles en Caja). */
+  /** Paquetes que se pueden vender hoy en Caja con las piezas de Exhibición. */
+  sellable: number
+  /** Compatibilidad (app móvil): igual a `sellable`. */
   stock_exhibicion: number
-  /** Paquetes ya armados en Bodega. */
+  /** Compatibilidad: siempre 0 (el paquete no tiene stock propio). */
   stock_bodega: number
-  /** Máximo de paquetes que se pueden armar con las piezas de esta tienda (Exhibición + Bodega). */
+  /** Compatibilidad: igual a `sellable`. */
   max_buildable: number
   warning?: string | null
   components: BundleComponentAvailability[]
@@ -103,9 +104,9 @@ export interface Bundle {
   /** Suma de precio_1 × cantidad de los componentes: referencia para el ahorro. */
   suggested_price_sum: number
   components: BundleComponent[]
-  /** Paquetes armados en todas las tiendas (o en la pedida con ?store_id). */
+  /** Paquetes que se pueden vender: suma de `availability[].sellable`. */
   stock_total: number
-  /** true = ya hay paquetes armados → no se pueden cambiar los componentes. */
+  /** Compatibilidad: siempre false (la composición se cambia cuando sea). */
   composition_locked: boolean
   availability: BundleStoreAvailability[]
   created_at: string
@@ -173,7 +174,7 @@ export interface BundleInput {
   catalog_visible?: boolean
 }
 
-/** POST /bundles/preview: qué se podría armar ANTES de guardar el paquete. */
+/** POST /bundles/preview: cuántos se podrían vender ANTES de guardar el paquete. */
 export interface BundlePreview {
   components: Array<{
     product_id: number
@@ -186,28 +187,6 @@ export interface BundlePreview {
   suggested_price_sum: number
   cost_sum?: number | null
   availability: BundleStoreAvailability[]
-}
-
-export interface BundleAssembleInput {
-  store_id: number
-  quantity: number
-  notes?: string
-  /** Por componente; omitido = 'auto' (Exhibición y lo que falte de Bodega). */
-  sources?: Array<{ product_id: number; source: BundleSource }>
-}
-
-export interface BundleDisassembleInput {
-  store_id: number
-  quantity: number
-  notes?: string
-  /** A dónde regresan las piezas; omitido = Exhibición ('store'). */
-  destination?: 'store' | 'bodega'
-}
-
-/** Respuesta de armar/desarmar: el movimiento creado + el paquete ya actualizado. */
-export interface BundleMutationResult {
-  assembly: BundleAssembly
-  bundle: Bundle
 }
 
 export interface GetBundlesParams {
@@ -264,22 +243,19 @@ export async function createBundle(input: BundleInput): Promise<Bundle> {
   return response.data
 }
 
-/**
- * Edición parcial. Con paquetes ya armados (`composition_locked`) el server
- * rechaza cambiar `components` — hay que desarmar primero.
- */
+/** Edición parcial. La composición se puede cambiar siempre (las ventas guardan lo que sacaron). */
 export async function updateBundle(id: number, input: Partial<BundleInput>): Promise<Bundle> {
   const response = await apiClient.put<Bundle>(`/bundles/${id}`, input)
   return response.data
 }
 
-/** Borra el paquete (el server bloquea si hay paquetes armados o apartados). */
+/** Borra el paquete (las piezas no se tocan; las ventas quedan). */
 export async function deleteBundle(id: number): Promise<void> {
   await apiClient.delete(`/bundles/${id}`)
 }
 
 /**
- * Vista previa ANTES de guardar: precios sugeridos y cuántos se podrían armar
+ * Vista previa ANTES de guardar: precios sugeridos y cuántos se podrían vender
  * por tienda con esa lista de componentes.
  */
 export async function previewBundle(
@@ -295,22 +271,7 @@ export async function previewBundle(
   return response.data
 }
 
-/** Arma N paquetes en una tienda: descuenta piezas y suma paquetes a Exhibición. */
-export async function assembleBundle(id: number, input: BundleAssembleInput): Promise<BundleMutationResult> {
-  const response = await apiClient.post<BundleMutationResult>(`/bundles/${id}/assemble`, input)
-  return response.data
-}
-
-/** Desarma N paquetes: resta paquetes y regresa las piezas al almacén elegido. */
-export async function disassembleBundle(
-  id: number,
-  input: BundleDisassembleInput,
-): Promise<BundleMutationResult> {
-  const response = await apiClient.post<BundleMutationResult>(`/bundles/${id}/disassemble`, input)
-  return response.data
-}
-
-/** Historial paginado de armados/desarmados de un paquete. */
+/** Historial paginado de los armados/desarmados viejos (antes del 2026-12-09). */
 export async function getBundleAssemblies(
   id: number,
   params?: GetBundleAssembliesParams,

@@ -22,8 +22,8 @@ export const queryKeys = {
     all: ['promotions'] as const,
     admin: () => ['promotions', 'admin'] as const,
   },
-  // Paquetes (2026-10-07): combos con stock propio por tienda. Al armar/
-  // desarmar invalida TAMBIÉN products.all, inventory.all y mangas.all — las
+  // Paquetes (2026-10-07; sin stock propio desde 2026-12-09). Al guardar
+  // invalida TAMBIÉN products.all, inventory.all y mangas.all — las
   // piezas salen/regresan de Exhibición/Bodega y Caja y Productos lo ven ahí.
   bundles: {
     all: ['bundles'] as const,

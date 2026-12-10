@@ -116,7 +116,7 @@ export function canDeleteProducts(roles: string[] | undefined, canViewCost: bool
 /**
  * Acciones de Paquetes (2026-10-14), mismo criterio que Productos y que el
  * backend: Editar y Activar/Desactivar = admin o gerente (`PUT /bundles`);
- * Borrar = `canDeleteProducts`. Crear y armar siguen abiertos a los 3 roles.
+ * Borrar = `canDeleteProducts`. Crear sigue abierto a los 3 roles.
  * Antes el cajero veía todos los botones y el backend le respondía 403.
  */
 export interface BundlePermissions {

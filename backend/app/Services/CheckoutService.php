@@ -9,8 +9,10 @@ use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleGift;
 use App\Models\SaleItem;
+use App\Models\SaleItemBundleComponent;
 use App\Models\SalesDraft;
 use App\Models\SalesDraftItem;
+use App\Support\BundleStock;
 use App\Support\GiftAudit;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -293,7 +295,17 @@ class CheckoutService
 
             // ── 4. Verificar stock con lockForUpdate ──────────────────────────
             // Retorna un mapa product_id → Inventory (el registro que se descontará)
-            $inventoryMap = $this->reserveStock($draft->store_id, $draftItems);
+            // Paquetes virtuales (2026-12-09): un paquete se vende de sus piezas.
+            // Una consulta para su composición, solo si el carrito trae paquetes.
+            $bundleIds = $draftItems->filter(fn ($i) => $i->product?->isBundle())->pluck('product_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+            $bundleComponents = BundleStock::componentsFor($bundleIds);
+            foreach ($bundleIds as $bundleId) {
+                if (empty($bundleComponents[$bundleId])) {
+                    $bundleName = $draftItems->firstWhere('product_id', $bundleId)?->product?->name ?? "ID:{$bundleId}";
+                    throw new \DomainException("El paquete '{$bundleName}' no tiene piezas: edítalo en Paquetes.");
+                }
+            }
+            $inventoryMap = $this->reserveStock($draft->store_id, $draftItems, $bundleComponents);
 
             // ── 5. Crear Sale ─────────────────────────────────────────────────
             [$totalCommission, $paymentsWithCommission] = SalePaymentRules::calculateCommissions($paymentsData);
@@ -325,6 +337,7 @@ class CheckoutService
             // invariante que mantiene `sale_items.cost` inmutable aunque el
             // admin re-precie `products.cost` después). El producto ya viene
             // eager-loaded en línea 111 (`->with('product')`), sin query extra.
+            $saleItemsByIdx = [];
             foreach ($draftItems->values() as $idx => $draftItem) {
                 // Descuentos v2: columnas de beneficio por línea (zip posicional
                 // con el resultado de SaleCalculator). `total` sigue siendo BRUTO
@@ -376,6 +389,7 @@ class CheckoutService
                     'surcharge_authorized_by' => $meta['surcharge_authorized_by'] ?? null,
                     'comment'                 => $meta['comment'] ?? null,
                 ]);
+                $saleItemsByIdx[$idx] = $saleItem;
 
                 if ($isGift) {
                     $gift = SaleGift::create([
@@ -405,20 +419,29 @@ class CheckoutService
             }
 
             // ── 8. Descontar inventario + registrar movimientos ───────────────
-            foreach ($draftItems as $draftItem) {
-                $inventory = $inventoryMap[$draftItem->product_id];
+            // Un paquete no mueve su propia fila: salen sus piezas, y queda qué
+            // salió y de dónde (sale_item_bundle_components) para regresarlo exacto.
+            foreach ($draftItems->values() as $idx => $draftItem) {
+                $components = $bundleComponents[(int) $draftItem->product_id] ?? null;
+                if ($components === null) {
+                    $this->takeStock($inventoryMap[$draftItem->product_id], (int) $draftItem->product_id, (float) $draftItem->quantity, $sale->id, null, $userId);
+                    continue;
+                }
 
-                $inventory->decrement('quantity', $draftItem->quantity);
-
-                InventoryMovement::create([
-                    'product_id'   => $draftItem->product_id,
-                    'warehouse_id' => $inventory->warehouse_id,
-                    'type'         => 'venta',
-                    'quantity'     => $draftItem->quantity,
-                    'reference'    => "VENTA-{$sale->id}",
-                    'notes'        => null,
-                    'user_id'      => $userId,
-                ]);
+                $sku = $draftItem->product?->sku ?? "#{$draftItem->product_id}";
+                foreach ($components as $c) {
+                    $qty = (float) $draftItem->quantity * $c['quantity'];
+                    $inventory = $inventoryMap[$c['product_id']];
+                    $this->takeStock($inventory, $c['product_id'], $qty, $sale->id, "Paquete {$sku}", $userId);
+                    SaleItemBundleComponent::create([
+                        'sale_item_id'   => $saleItemsByIdx[$idx]->id,
+                        'product_id'     => $c['product_id'],
+                        'warehouse_id'   => $inventory->warehouse_id,
+                        'product_name'   => $c['name'],
+                        'qty_per_bundle' => $c['quantity'],
+                        'quantity'       => $qty,
+                    ]);
+                }
             }
 
             // ── 9. Cerrar draft ───────────────────────────────────────────────
@@ -429,6 +452,21 @@ class CheckoutService
     }
 
     // ─── Helpers privados ─────────────────────────────────────────────────────
+
+    private function takeStock(Inventory $inventory, int $productId, float $quantity, int $saleId, ?string $notes, int $userId): void
+    {
+        $inventory->decrement('quantity', $quantity);
+
+        InventoryMovement::create([
+            'product_id'   => $productId,
+            'warehouse_id' => $inventory->warehouse_id,
+            'type'         => 'venta',
+            'quantity'     => $quantity,
+            'reference'    => "VENTA-{$saleId}",
+            'notes'        => $notes,
+            'user_id'      => $userId,
+        ]);
+    }
 
     /**
      * Valida que el precio de cada item coincida con un nivel del catálogo del
@@ -551,30 +589,46 @@ class CheckoutService
      * tienda. La Bodega (`type='bodega'`) es backstock no vendible — para vender
      * de ahí hay que mover el stock a Exhibición primero.
      *
+     * Paquetes virtuales (2026-12-09): un paquete no tiene stock propio. Su línea
+     * pide sus PIEZAS (qty del paquete × qty de la pieza) y se suman a lo que pida
+     * la misma pieza suelta en el carrito. Si una no alcanza, el error nombra al
+     * PAQUETE (así Caja ajusta esa línea) y dice qué pieza falta.
+     *
+     * @param  array<int, list<array{product_id:int, quantity:int, name:string, sku:string}>> $bundleComponents
      * @return array<int, Inventory>
      * @throws \DomainException si falta stock para algún producto
      */
-    private function reserveStock(int $storeId, Collection $draftItems): array
+    private function reserveStock(int $storeId, Collection $draftItems, array $bundleComponents = []): array
     {
         $inventoryMap = [];
 
+        // El mismo producto puede venir en 2+ líneas (p. ej. una pieza dañada
+        // aparte) o dentro de un paquete. El stock se valida contra el TOTAL
+        // pedido del producto: por línea, stock 1 con dos líneas de 1 pasaba y
+        // dejaba el inventario en −1.
+        $neededByProduct = [];
+        $names = [];
+        foreach ($draftItems as $draftItem) {
+            $pid = (int) $draftItem->product_id;
+            $qty = (float) $draftItem->quantity;
+            if (isset($bundleComponents[$pid])) {
+                foreach ($bundleComponents[$pid] as $c) {
+                    $neededByProduct[$c['product_id']] = ($neededByProduct[$c['product_id']] ?? 0.0) + $qty * $c['quantity'];
+                    $names[$c['product_id']] = $c['name'];
+                }
+                continue;
+            }
+            $neededByProduct[$pid] = ($neededByProduct[$pid] ?? 0.0) + $qty;
+            $names[$pid] ??= $draftItem->product?->name ?? "producto ID:{$pid}";
+        }
+
         // Orden de lock determinístico por product_id. Sin esto, dos cajeros que
         // cobran simultáneo con orden distinto de items pueden hacer deadlock
-        // (A bloquea producto 1→2, B bloquea 2→1 → MySQL aborta una transacción).
-        $orderedItems = $draftItems->sortBy('product_id')->values();
-
-        // El mismo producto puede venir en 2+ líneas (p. ej. una pieza dañada
-        // aparte). El stock se valida contra el TOTAL pedido del producto: por
-        // línea, stock 1 con dos líneas de 1 pasaba y dejaba el inventario en −1.
-        $neededByProduct = [];
-        foreach ($draftItems as $draftItem) {
-            $neededByProduct[$draftItem->product_id] = ($neededByProduct[$draftItem->product_id] ?? 0.0) + (float) $draftItem->quantity;
-        }
+        // (A bloquea producto 1→2, B bloquea 2→1 → Postgres aborta una transacción).
+        ksort($neededByProduct);
 
         // Prefetch de bodegas activas de la tienda — una sola query antes del
         // loop reemplaza N×2 subqueries correlacionadas (`whereHas`) por item.
-        // Cloud SQL ejecuta `whereIn` con índice directo sobre warehouse_id en
-        // lugar de un EXISTS por cada lookup de inventario.
         $warehouseIds = \App\Models\Warehouse::query()
             ->where('store_id', $storeId)
             ->where('type', 'store') // Solo Exhibición — la Bodega no se vende en Caja
@@ -582,48 +636,31 @@ class CheckoutService
             ->pluck('id')
             ->all();
 
-        foreach ($orderedItems as $item) {
-            // ADR-014: el carrito vive client-side. Ya no consultamos sales_drafts
-            // para "reservar" stock — el lockForUpdate de abajo es suficiente
-            // para impedir oversell entre dos checkouts simultáneos: el primero
-            // gana, el segundo lee el stock ya descontado y falla.
+        $locked = [];
+        foreach ($neededByProduct as $pid => $needed) {
+            // ADR-014: el carrito vive client-side. El lockForUpdate de abajo
+            // impide oversell entre dos checkouts simultáneos: el primero gana,
+            // el segundo lee el stock ya descontado y falla.
             //
             // Una sola query trae TODAS las filas de inventario de este producto
-            // en las bodegas de la tienda, con lock. Calculamos stock total y
-            // elegimos la bodega objetivo en PHP — antes hacíamos 2 queries por
-            // item (sum + first).
-            $inventories = empty($warehouseIds)
+            // en las bodegas de la tienda, con lock.
+            $locked[$pid] = empty($warehouseIds)
                 ? collect()
                 : Inventory::query()
                     ->lockForUpdate()
-                    ->where('product_id', $item->product_id)
+                    ->where('product_id', $pid)
                     ->whereIn('warehouse_id', $warehouseIds)
                     ->orderByDesc('quantity')
                     ->get();
+        }
 
+        foreach ($neededByProduct as $pid => $needed) {
+            $inventories = $locked[$pid];
             $stockInStore = (float) $inventories->sum('quantity');
-            $needed = $neededByProduct[$item->product_id];
 
             if ($stockInStore < $needed) {
-                $name = $item->product?->name ?? "producto ID:{$item->product_id}";
-
-                // Pista de bodega: si hay backstock atrás, avisar para que lo
-                // muevan a Exhibición en vez de pensar que no hay nada.
-                $bodegaQty = (float) Inventory::query()
-                    ->where('product_id', $item->product_id)
-                    ->whereHas('warehouse', fn ($wq) => $wq
-                        ->where('store_id', $storeId)
-                        ->where('type', 'bodega')
-                        ->where('active', true))
-                    ->sum('quantity');
-
-                // Formato compatible con el regex del frontend (SellPage.handleCheckoutError),
-                // que auto-ajusta la qty del carrito al disponible real cuando la venta falla.
-                $suffix = $bodegaQty > 0
-                    ? " Hay {$bodegaQty} en bodega — muévelo a Exhibición para venderlo."
-                    : ($stockInStore <= 0 ? " Otro cajero acaba de vender las últimas unidades." : '');
                 throw new \DomainException(
-                    "Stock insuficiente en Exhibición para '{$name}'. Disponible: {$stockInStore}, solicitado: {$needed}.{$suffix}"
+                    $this->shortageMessage($storeId, $pid, $names[$pid], $stockInStore, $needed, $draftItems, $bundleComponents, $locked, $neededByProduct)
                 );
             }
 
@@ -635,15 +672,98 @@ class CheckoutService
             // tiene la cantidad solicitada — inventario fragmentado entre varias
             // bodegas. Hoy no soportamos descuento split.
             if (! $inventory) {
-                $name = $item->product?->name ?? "producto ID:{$item->product_id}";
                 throw new \DomainException(
-                    "Stock disponible para '{$name}' pero ninguna bodega individual tiene {$needed} unidades — inventario fragmentado, contacta admin."
+                    "Stock disponible para '{$names[$pid]}' pero ninguna bodega individual tiene {$needed} unidades — inventario fragmentado, contacta admin."
                 );
             }
 
-            $inventoryMap[$item->product_id] = $inventory;
+            $inventoryMap[$pid] = $inventory;
         }
 
         return $inventoryMap;
+    }
+
+    /**
+     * Mensaje de «no alcanza». Formato compatible con el regex del frontend
+     * (SellPage.handleCheckoutError), que ajusta la cantidad de la línea al
+     * disponible real: `Stock insuficiente en Exhibición para '{nombre}'.
+     * Disponible: N, solicitado: M.`
+     *
+     * Si la pieza que falta va dentro de un paquete, el nombre es el del PAQUETE
+     * y N = cuántos paquetes salen con lo que dejan las demás líneas.
+     *
+     * @param array<int, list<array{product_id:int, quantity:int, name:string, sku:string}>> $bundleComponents
+     * @param array<int, Collection> $locked
+     * @param array<int, float> $neededByProduct
+     */
+    private function shortageMessage(
+        int $storeId,
+        int $pid,
+        string $name,
+        float $stockInStore,
+        float $needed,
+        Collection $draftItems,
+        array $bundleComponents,
+        array $locked,
+        array $neededByProduct,
+    ): string {
+        // Pista de bodega: si hay backstock atrás, avisar para que lo muevan a
+        // Exhibición en vez de pensar que no hay nada.
+        $bodegaQty = (float) Inventory::query()
+            ->where('product_id', $pid)
+            ->whereHas('warehouse', fn ($wq) => $wq
+                ->where('store_id', $storeId)
+                ->where('type', 'bodega')
+                ->where('active', true))
+            ->sum('quantity');
+        $fmt = static fn (float $n) => rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.');
+
+        // ¿La pieza va dentro de un paquete del carrito? El primero en el orden
+        // del carrito es el que se reporta.
+        $bundleLine = $draftItems->first(function ($item) use ($bundleComponents, $pid) {
+            foreach ($bundleComponents[(int) $item->product_id] ?? [] as $c) {
+                if ($c['product_id'] === $pid) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+
+        if ($bundleLine !== null) {
+            $bundleId = (int) $bundleLine->product_id;
+            $bundleQty = (float) $draftItems->where('product_id', $bundleId)->sum('quantity');
+            $possible = PHP_INT_MAX;
+            foreach ($bundleComponents[$bundleId] as $c) {
+                $stock = max(0.0, (float) $locked[$c['product_id']]->sum('quantity'));
+                $others = ($neededByProduct[$c['product_id']] ?? 0.0) - $bundleQty * $c['quantity'];
+                $possible = min($possible, (int) floor(max(0.0, $stock - $others) / $c['quantity']));
+            }
+            $possible = max(0, $possible);
+            $bundleName = $bundleLine->product?->name ?? "paquete ID:{$bundleId}";
+            $where = 'hay ' . $fmt(max(0.0, $stockInStore)) . ' en Exhibición'
+                . ($bodegaQty > 0 ? ', ' . $fmt($bodegaQty) . ' en bodega' : '');
+
+            return "Stock insuficiente en Exhibición para '{$bundleName}'. Disponible: {$possible}, solicitado: {$fmt($bundleQty)}. "
+                . "Falta «{$name}»: {$where}" . ($needed > $bundleQty * $this->qtyOf($bundleComponents[$bundleId], $pid) ? ' (también va suelta en la venta).' : '.');
+        }
+
+        $suffix = $bodegaQty > 0
+            ? " Hay {$fmt($bodegaQty)} en bodega — muévelo a Exhibición para venderlo."
+            : ($stockInStore <= 0 ? ' Otro cajero acaba de vender las últimas unidades.' : '');
+
+        return "Stock insuficiente en Exhibición para '{$name}'. Disponible: {$fmt($stockInStore)}, solicitado: {$fmt($needed)}.{$suffix}";
+    }
+
+    /** @param list<array{product_id:int, quantity:int}> $components */
+    private function qtyOf(array $components, int $pid): int
+    {
+        foreach ($components as $c) {
+            if ($c['product_id'] === $pid) {
+                return $c['quantity'];
+            }
+        }
+
+        return 0;
     }
 }

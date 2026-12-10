@@ -344,9 +344,9 @@ class TransferService
     // ─── Paquetes ─────────────────────────────────────────────────────────────
 
     /**
-     * Paquetes (2026-10-08): NO se trasladan. Su stock solo cambia armando o
-     * desarmando (BundleService) y vive en Exhibición; un traslado lo dejaría
-     * atorado en Bodega o en otra tienda sin forma de moverlo. Se revisa al
+     * Paquetes: NO se trasladan. Desde 2026-12-09 un paquete no tiene stock
+     * propio (se vende de sus piezas en Exhibición): lo que se traslada son
+     * sus piezas. Se revisa al
      * solicitar y al recibir (una solicitud creada antes de la regla o desde
      * otro cliente también se rechaza; cancelarla sigue permitido).
      *
@@ -367,7 +367,7 @@ class TransferService
 
         $names = $bundles->map(fn (Product $b) => "«{$b->name}» {$b->sku}")->implode(', ');
         throw new \DomainException($received
-            ? "Este traslado incluye paquetes ({$names}) y no se puede recibir: cancélalo, desarma el paquete en la tienda origen y ármalo en la destino."
-            : "Los paquetes no se trasladan ({$names}): desármalo aquí y ármalo en la otra tienda.");
+            ? "Este traslado incluye paquetes ({$names}) y no se puede recibir: cancélalo y traslada sus piezas."
+            : "Los paquetes no se trasladan ({$names}): traslada sus piezas.");
     }
 }

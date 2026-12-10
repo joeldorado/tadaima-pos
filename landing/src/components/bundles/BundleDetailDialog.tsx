@@ -9,7 +9,7 @@ import { PromoDialog } from "@/components/promos/PromoDialog";
 import { ProductThumb } from "@/components/promos/ProductPickerRows";
 import { AMBER, CARD_BORDER, GRAY, GREEN, RED_SOFT, TEXT_HI, TEXT_MD, fmtMoney, tint } from "@/components/promos/promoTokens";
 import { BundleStoreTable } from "./BundleAvailability";
-import { ENTITY, bundlesLabel } from "./bundleTokens";
+import { ENTITY } from "./bundleTokens";
 
 interface BundleDetailDialogProps {
   bundleId: number;
@@ -19,8 +19,6 @@ interface BundleDetailDialogProps {
   onClose: () => void;
   onEdit: (bundle: Bundle) => void;
   onLabel: (bundle: Bundle) => void;
-  onAssemble: (bundle: Bundle) => void;
-  onDisassemble: (bundle: Bundle) => void;
 }
 
 const H3 = "mb-2 text-[17px] font-black";
@@ -123,36 +121,37 @@ function DetailBody({ bundle, viewer }: { bundle: BundleDetail; viewer: BundleVi
       </section>
 
       <section>
-        <h3 className={H3} style={{ color: TEXT_HI }}>Existencias por tienda</h3>
+        <h3 className={H3} style={{ color: TEXT_HI }}>Cuántos se pueden vender</h3>
+        <p className="mb-2 text-[14px] font-semibold" style={{ color: TEXT_MD }}>
+          El {ENTITY.one} no tiene stock propio: al venderlo salen sus piezas de Exhibición.
+        </p>
         <BundleStoreTable rows={bundle.availability} highlightStoreId={viewer.storeId} showComponents />
       </section>
 
-      <section>
-        <h3 className={H3} style={{ color: TEXT_HI }}>Historial</h3>
-        {bundle.assemblies.length === 0 ? (
-          <p className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Todavía no se ha armado ninguno.</p>
-        ) : (
+      {bundle.assemblies.length > 0 && (
+        <section>
+          <h3 className={H3} style={{ color: TEXT_HI }}>Armados de antes</h3>
+          <p className="mb-2 text-[14px] font-semibold" style={{ color: TEXT_MD }}>
+            Desde el 9 de diciembre de 2026 los {ENTITY.many} ya no se arman. Esto es lo que se hizo antes.
+          </p>
           <ul>{bundle.assemblies.map(entry => <AssemblyItem key={entry.id} entry={entry} />)}</ul>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }
 
-/** Ficha completa de un paquete: foto, precio, productos, existencias e historial de armados. */
+/** Ficha completa de un paquete: foto, precio, productos, cuántos se pueden vender y armados viejos. */
 export function BundleDetailDialog({
-  bundleId, viewer, storeId, onClose, onEdit, onLabel, onAssemble, onDisassemble,
+  bundleId, viewer, storeId, onClose, onEdit, onLabel,
 }: BundleDetailDialogProps) {
   const query = useBundleQuery(bundleId, storeId);
   const bundle = query.data;
-  const anyBuildable = bundle?.availability.some(row => row.max_buildable > 0) ?? false;
-  const anyAssembled = bundle?.availability.some(row => row.stock_exhibicion > 0) ?? false;
-  const canOperate = viewer.isAdmin || viewer.storeId != null;
 
   return (
     <PromoDialog
       title={bundle?.name ?? ENTITY.One}
-      {...(bundle ? { subtitle: `SKU ${bundle.sku} · ${bundle.barcode ?? "sin código de barras"} · ${bundlesLabel(bundle.stock_total)} armados` } : {})}
+      {...(bundle ? { subtitle: `SKU ${bundle.sku} · ${bundle.barcode ?? "sin código de barras"} · se pueden vender ${n(bundle.stock_total)}` } : {})}
       size="lg"
       onClose={onClose}
       testId="bundle-detail-dialog"
@@ -162,29 +161,6 @@ export function BundleDetailDialog({
             <PromoButton icon={<Pencil size={18} aria-hidden />} onClick={() => onEdit(bundle)} data-testid="detail-edit">Editar</PromoButton>
           )}
           <PromoButton icon={<Tag size={18} aria-hidden />} onClick={() => onLabel(bundle)} data-testid="detail-label">Etiqueta</PromoButton>
-          {canOperate && (
-            <>
-              <PromoButton
-                variant={anyBuildable && bundle.active ? "primary" : "secondary"}
-                icon={<PackagePlus size={18} aria-hidden />}
-                disabled={!anyBuildable || !bundle.active}
-                title={bundle.active ? (anyBuildable ? undefined : "No hay piezas suficientes para armar") : "Activa el paquete para armarlo"}
-                onClick={() => onAssemble(bundle)}
-                data-testid="detail-assemble"
-              >
-                Armar
-              </PromoButton>
-              <PromoButton
-                icon={<PackageMinus size={18} aria-hidden />}
-                disabled={!anyAssembled}
-                title={anyAssembled ? undefined : "No hay paquetes armados"}
-                onClick={() => onDisassemble(bundle)}
-                data-testid="detail-disassemble"
-              >
-                Desarmar
-              </PromoButton>
-            </>
-          )}
           <PromoButton onClick={onClose}>Cerrar</PromoButton>
         </>
       ) : (

@@ -19,6 +19,7 @@ use App\Models\SupplyMovement;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\BundleSalePieces;
 use DomainException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -173,7 +174,7 @@ final class CashSessionDeletionService
     /** @return Collection<int, Sale> */
     private function sales(CashRegisterSession $session, bool $lock): Collection
     {
-        return Sale::with(['items:id,sale_id,product_id,product_name,quantity', 'items.product:id,name', 'user:id,name'])
+        return Sale::with(['items:id,sale_id,product_id,product_name,quantity', 'items.product:id,name,sku,product_type', 'items.bundleComponents', 'user:id,name'])
             ->where('register_session_id', $session->id)
             ->when($lock, fn ($q) => $q->lockForUpdate())
             ->orderBy('id')
@@ -203,6 +204,10 @@ final class CashSessionDeletionService
             ->orderByRaw("CASE WHEN type = 'store' THEN 0 ELSE 1 END")->orderBy('id')->get()
             ->groupBy('store_id')->map(fn (Collection $ws) => $ws->first());
         $warehouses = Warehouse::whereIn('id', $fromSale->values()->filter()->unique())->get()->keyBy('id');
+        $extraCache = [];
+        $extraWarehouses = function (int $id) use (&$extraCache): ?Warehouse {
+            return $extraCache[$id] ??= Warehouse::find($id);
+        };
 
         $rows     = [];
         $blockers = [];
@@ -211,11 +216,36 @@ final class CashSessionDeletionService
                 continue;
             }
             foreach ($sale->items as $item) {
-                if ($item->product_id === null || (float) $item->quantity <= 0) {
+                if ((float) $item->quantity <= 0) {
+                    continue;
+                }
+                $storeFallback = $fallback->get($sale->store_id ?? $session->register?->store_id);
+
+                // Paquete (2026-12-09): regresan sus piezas, al almacén de donde salieron.
+                $pieces = BundleSalePieces::forLine($item, (float) $item->quantity);
+                if ($pieces !== null) {
+                    $bundleName = $item->product?->name ?? $item->product_name;
+                    foreach ($pieces as $piece) {
+                        $warehouse = $piece['warehouse_id'] !== null
+                            ? ($warehouses->get($piece['warehouse_id']) ?? $extraWarehouses($piece['warehouse_id']) ?? $storeFallback)
+                            : $storeFallback;
+                        if ($warehouse === null) {
+                            $blockers[] = "No hay almacén para regresar \"{$piece['name']}\" del paquete \"{$bundleName}\" (venta #{$sale->id}).";
+                            continue;
+                        }
+                        $rows[] = [
+                            'sale_id' => $sale->id, 'product_id' => $piece['product_id'], 'product' => "{$piece['name']} (paquete {$bundleName})",
+                            'quantity' => $piece['quantity'], 'warehouse_id' => $warehouse->id, 'warehouse' => $warehouse->name,
+                        ];
+                    }
+                    continue;
+                }
+
+                if ($item->product_id === null) {
                     continue; // producto borrado: no hay inventario al cual regresar
                 }
                 $wid       = $fromSale->get("VENTA-{$sale->id}|{$item->product_id}");
-                $warehouse = $wid ? $warehouses->get($wid) : $fallback->get($sale->store_id ?? $session->register?->store_id);
+                $warehouse = $wid ? $warehouses->get($wid) : $storeFallback;
                 $name      = $item->product?->name ?? $item->product_name;
                 if ($warehouse === null) {
                     $blockers[] = "No hay almacén para regresar el stock de \"{$name}\" (venta #{$sale->id}).";

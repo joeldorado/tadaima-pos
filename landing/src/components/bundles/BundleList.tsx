@@ -9,8 +9,6 @@ import { BundleTable } from "./BundleTable";
 export type BundlesView = "cards" | "table";
 
 export interface BundleListActions {
-  onAssemble: (bundle: Bundle) => void;
-  onDisassemble: (bundle: Bundle) => void;
   onLabel: (bundle: Bundle) => void;
   onDetail: (bundle: Bundle) => void;
   onEdit: (bundle: Bundle) => void;
@@ -92,8 +90,8 @@ export function BundleList({
           <p className="text-[20px] font-black" style={{ color: TEXT_HI }}>{isTomos ? "Todavía no hay paquetes de tomos" : "Todavía no hay paquetes"}</p>
           <p className="mx-auto mt-2 max-w-xl text-[15px] font-semibold" style={{ color: TEXT_MD }}>
             {isTomos
-              ? "Junta 2 o más tomos en un paquete con su propio precio y código (PAQT-). Se vende en Caja, sale en Manga Nacional de los reportes y lo armas con los tomos que ya tienes en la tienda."
-              : "Junta 2 o más productos en un paquete con su propio precio y código de barras. Se vende en Caja como cualquier producto y lo armas con las piezas que ya tienes en la tienda."}
+              ? "Junta 2 o más tomos en un paquete con su propio precio y código (PAQT-). Se vende en Caja de sus tomos en Exhibición (no se arma) y sale en Manga Nacional de los reportes."
+              : "Junta 2 o más productos en un paquete con su propio precio y código de barras. Se vende en Caja como cualquier producto: salen sus piezas de Exhibición, sin armarlo."}
           </p>
           <PromoButton variant="primary" className="mt-5 px-5 text-[16px]" onClick={onNew} data-testid="bundles-empty-new">
             {isTomos ? "Crear el primer paquete de tomos" : "Crear el primer paquete"}

@@ -19,6 +19,7 @@ use App\Services\CheckoutService;
 use App\Services\MixedCheckoutService;
 use App\Services\SaleCancellationService;
 use App\Services\SalePaymentCorrectionService;
+use App\Support\BundleSalePieces;
 use App\Support\FolioCreatedNotifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -323,28 +324,36 @@ class SalesController extends Controller
         DB::transaction(function () use ($sale, $request): void {
             $sale->update(['status' => Sale::STATUS_RETURNED]);
 
-            $sale->load('items');
+            $sale->load('items.product');
 
             foreach ($sale->items as $item) {
-                // Busca el inventario del producto en la bodega de la tienda de la venta
-                $inventory = Inventory::query()
-                    ->where('product_id', $item->product_id)
-                    ->whereHas('warehouse', fn ($q) => $q->where('store_id', $sale->store_id))
-                    ->lockForUpdate()
-                    ->first();
+                // Paquete (2026-12-09): regresan sus piezas, no el paquete.
+                $pieces = BundleSalePieces::forLine($item, (float) $item->quantity)
+                    ?? [['product_id' => $item->product_id, 'quantity' => (float) $item->quantity, 'warehouse_id' => null]];
 
-                if ($inventory) {
-                    $inventory->increment('quantity', $item->quantity);
+                foreach ($pieces as $piece) {
+                    // Busca el inventario del producto en la bodega de la tienda de la venta
+                    // (la de donde salió la pieza, si se sabe).
+                    $inventory = Inventory::query()
+                        ->where('product_id', $piece['product_id'])
+                        ->whereHas('warehouse', fn ($q) => $q->where('store_id', $sale->store_id))
+                        ->when($piece['warehouse_id'] !== null, fn ($q) => $q->orderByRaw('CASE WHEN warehouse_id = ? THEN 0 ELSE 1 END', [$piece['warehouse_id']]))
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($inventory) {
+                        $inventory->increment('quantity', $piece['quantity']);
+                    }
+
+                    InventoryMovement::create([
+                        'product_id'   => $piece['product_id'],
+                        'warehouse_id' => $inventory?->warehouse_id,
+                        'type'         => 'devolucion',
+                        'quantity'     => $piece['quantity'],
+                        'reference'    => "Devolución venta #{$sale->id}",
+                        'user_id'      => $request->user()?->id,
+                    ]);
                 }
-
-                InventoryMovement::create([
-                    'product_id'   => $item->product_id,
-                    'warehouse_id' => $inventory?->warehouse_id,
-                    'type'         => 'devolucion',
-                    'quantity'     => $item->quantity,
-                    'reference'    => "Devolución venta #{$sale->id}",
-                    'user_id'      => $request->user()?->id,
-                ]);
             }
         });
 

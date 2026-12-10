@@ -75,6 +75,7 @@ final class ActivityGroups
         'bundle.deleted'              => ['paquete',   'Paquete eliminado'],
         'bundle.assembled'            => ['paquete',   'Paquete armado'],
         'bundle.disassembled'         => ['paquete',   'Paquete desarmado'],
+        'bundle.virtualized'          => ['paquete',   'Paquete desarmado solo (paquetes virtuales)'],
         'pre_sale_order.cancelled'    => ['preventa',  'Folio de preventa cancelado o entrega revertida'],
         'pre_sale_order.delivery'     => ['preventa',  'Entrega de preventa'],
         'pre_sale_order_item.delivered' => ['preventa', 'Partida de preventa entregada'],

@@ -30,4 +30,37 @@ final class StockSql
     {
         return $storeId ? [$storeId] : [];
     }
+
+    /**
+     * Paquetes virtuales (2026-12-09): un paquete no tiene stock propio. Para
+     * filtrar y ordenar cuenta 1 si TODAS sus piezas alcanzan para uno en
+     * Exhibición (con tienda; sin tienda, en todo el inventario) y 0 si no.
+     * No es el número exacto (ese lo calcula `BundleStock` en PHP): es lo que
+     * necesitan «con stock», «agotado» y «agotados al final».
+     */
+    public static function bundleAvailable(?int $storeId): string
+    {
+        $pieceStock = $storeId
+            ? "COALESCE((SELECT SUM(i.quantity) FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id WHERE i.product_id = pb.component_product_id AND w.store_id = ? AND w.type = 'store'), 0)"
+            : 'COALESCE((SELECT SUM(i.quantity) FROM inventory i WHERE i.product_id = pb.component_product_id), 0)';
+
+        return 'CASE WHEN EXISTS (SELECT 1 FROM product_bundle_items pb WHERE pb.bundle_product_id = products.id)'
+            . " AND NOT EXISTS (SELECT 1 FROM product_bundle_items pb WHERE pb.bundle_product_id = products.id AND {$pieceStock} < pb.quantity)"
+            . ' THEN 1 ELSE 0 END';
+    }
+
+    /**
+     * Stock de un producto con los paquetes resueltos por sus piezas. Va con
+     * `withBundlesBindings()`.
+     */
+    public static function withBundles(string $productStockSql, ?int $storeId): string
+    {
+        return "(CASE WHEN products.product_type = 'bundle' THEN " . self::bundleAvailable($storeId) . " ELSE {$productStockSql} END)";
+    }
+
+    /** @return list<int> */
+    public static function withBundlesBindings(?int $storeId): array
+    {
+        return $storeId ? [$storeId, $storeId] : [];
+    }
 }

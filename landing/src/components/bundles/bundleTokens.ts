@@ -20,5 +20,5 @@ export const pluralize = (n: number, one: string, many: string): string =>
 /** "3 paquetes" / "1 paquete". */
 export const bundlesLabel = (n: number): string => pluralize(n, ENTITY.one, ENTITY.many);
 
-/** Caja: un paquete sin armados no se "agrega stock" a mano — se arma desde su módulo. */
-export const BUNDLE_NO_STOCK_IN_CAJA = `Este ${ENTITY.one} no tiene armados en esta tienda. Ármalo desde el menú ${MODULE_LABEL}.`;
+/** Caja: un paquete no tiene stock propio (2026-12-09): se vende de sus piezas. */
+export const BUNDLE_STOCK_FROM_PIECES = `Este ${ENTITY.one} no tiene stock propio: se vende de sus piezas en Exhibición. Agrega stock a la pieza que falta.`;

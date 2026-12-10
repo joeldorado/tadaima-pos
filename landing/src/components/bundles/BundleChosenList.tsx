@@ -1,6 +1,7 @@
 import { Trash2 } from "lucide-react";
 import type { BundleStoreAvailability } from "@tadaima/api";
 import { MAX_QTY, type BundleDraftComponent } from "@/lib/bundleDraft";
+import { LOW_SELLABLE } from "@/lib/bundleMath";
 import { ProductThumb } from "@/components/promos/ProductPickerRows";
 import { AMBER, CARD_BORDER, RED_SOFT, TEXT_HI, TEXT_MD, fmtMoney } from "@/components/promos/promoTokens";
 import { QtyStepper } from "./QtyStepper";
@@ -32,9 +33,9 @@ export function BundleChosenList({ components, availability, storeName, onQuanti
         const exh = row ? row.stock_exhibicion : c.stockExh;
         const bod = row ? row.stock_bodega : c.stockBod;
         const hasStockInfo = exh != null && bod != null;
-        const combined = (exh ?? 0) + (bod ?? 0);
-        const canBuild = hasStockInfo ? Math.floor(combined / c.quantity) : null;
-        const limiting = row?.limiting && availability != null && availability.max_buildable <= 2;
+        // Solo Exhibición: es lo que Caja vende (2026-12-09).
+        const canBuild = hasStockInfo ? Math.floor(Math.max(exh ?? 0, 0) / c.quantity) : null;
+        const limiting = row?.limiting && availability != null && availability.sellable <= LOW_SELLABLE;
         return (
           <li key={c.productId} className="flex flex-wrap items-center gap-3 px-3 py-3" style={{ borderTop: index === 0 ? "none" : CARD_BORDER }}>
             <ProductThumb image={c.image} />
@@ -45,7 +46,7 @@ export function BundleChosenList({ components, availability, storeName, onQuanti
               </span>
               {hasStockInfo && (
                 <span className="block text-[13px] font-semibold tabular-nums" style={{ color: TEXT_MD }}>
-                  Hay en tienda: Exh {exh.toLocaleString("es-MX")} · Bod {bod.toLocaleString("es-MX")}
+                  Hay en Exhibición {exh.toLocaleString("es-MX")}{bod > 0 ? ` · Bodega ${bod.toLocaleString("es-MX")}` : ""}
                   {canBuild != null && canBuild > 0 && !limiting ? ` · alcanza para ${canBuild.toLocaleString("es-MX")}` : ""}
                 </span>
               )}

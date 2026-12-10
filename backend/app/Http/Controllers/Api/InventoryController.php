@@ -374,7 +374,7 @@ class InventoryController extends Controller
         if ($resp = $this->storeScopeError($request, $from->store_id)) {
             return $resp;
         }
-        // Paquetes: viven solo en Exhibición (se arman y desarman ahí).
+        // Paquetes: no tienen stock propio (se venden de sus piezas).
         if ($resp = $this->bundleStockGuardError((int) $request->product_id)) {
             return $resp;
         }
@@ -473,17 +473,15 @@ class InventoryController extends Controller
     }
 
     /**
-     * Paquetes (2026-10-07): el stock de un paquete solo cambia armando o
-     * desarmando (si se ajustara a mano, los componentes no se descontarían).
-     * Aplica a ajustes, movimientos manuales y también a mover Exhibición↔Bodega
-     * (los paquetes viven en Exhibición). Los traslados entre tiendas aún no
-     * tienen este candado.
+     * Paquetes: desde 2026-12-09 no tienen stock propio; venderlos descuenta
+     * sus piezas. Por eso no se ajustan, ni se mueven Exhibición↔Bodega, ni
+     * reciben movimientos manuales: se cambia el stock de cada pieza.
      */
     private function bundleStockGuardError(int $productId): ?JsonResponse
     {
         $type = \App\Models\Product::query()->whereKey($productId)->value('product_type');
         if ($type === \App\Models\Product::TYPE_BUNDLE) {
-            return $this->error('El stock de un paquete se cambia armando o desarmando desde Paquetes.', 422);
+            return $this->error('Un paquete no tiene stock propio: se vende de sus piezas. Cambia el stock de cada pieza.', 422);
         }
 
         return null;

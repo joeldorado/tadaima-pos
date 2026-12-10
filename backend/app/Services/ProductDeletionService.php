@@ -69,7 +69,8 @@ final class ProductDeletionService
             ->map(fn (Product $b) => ['id' => $b->id, 'name' => $b->name, 'sku' => $b->sku])
             ->values()
             ->all();
-        $assembled = $product->isBundle() ? $this->bundles->totalStock($product) : 0.0;
+        // Paquetes virtuales (2026-12-09): un paquete ya no tiene stock armado.
+        $assembled = 0.0;
 
         $warnings = [];
         if ($stock['total'] > 0) {
@@ -156,12 +157,6 @@ final class ProductDeletionService
             $this->bundles->assertNotComponent($product);
         } catch (DomainException $e) {
             $blockers[] = $e->getMessage();
-        }
-
-        // Mismo candado que BundleService::delete (2026-10-08): bloquea cualquier
-        // fila de inventory ≠ 0, no la suma (+2 en una tienda y −2 en otra bloquea).
-        if ($product->isBundle() && $this->bundles->hasStock($product)) {
-            $blockers[] = 'No se puede eliminar: el paquete tiene inventario (armados o un ajuste negativo). Desármalo o corrígelo desde Paquetes.';
         }
 
         return $blockers;

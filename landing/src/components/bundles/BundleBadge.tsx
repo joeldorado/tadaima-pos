@@ -13,7 +13,7 @@ export function BundleBadge({ small, kind }: { small?: boolean; kind?: BundleKin
   const isTomos = kind === "manga";
   return (
     <span
-      title={isTomos ? `${ENTITY.One} de tomos: se arma con varios tomos` : `${ENTITY.One}: se arma con varios productos`}
+      title={isTomos ? `${ENTITY.One} de tomos: junta varios tomos` : `${ENTITY.One}: junta varios productos`}
       className="inline-flex shrink-0 items-center rounded-full font-extrabold uppercase tracking-wide"
       style={{
         ...tint(isTomos ? BLUE : BUNDLE_COLOR),

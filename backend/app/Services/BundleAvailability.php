@@ -10,19 +10,17 @@ use App\Models\ProductBundleItem;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\BundleStock;
 use Illuminate\Support\Collection;
 
 /**
- * Paquetes (2026-10-07): "¿cuántos puedo armar?" por tienda.
+ * Paquetes: cuántos se pueden vender por tienda.
  *
- * max_buildable = min_i floor((exh_i + bod_i) / qty_i) — escenario Automático
- * (Exhibición primero, lo que falte de Bodega). Lee las MISMAS filas de
- * `inventory` que BundleService::assemble (Exhibición = primer
- * warehouses.type='store' activo por id; Bodega = primer type='bodega'), así el
- * número que ve el usuario es exactamente el que el armado acepta. Un stock
- * NEGATIVO de un componente (ajuste viejo) cuenta como 0 y así se reporta en
- * `stock_exhibicion`/`stock_bodega` (2026-10-08): la UI suma esos campos y
- * `assemble` tampoco "presta" piezas de una fila negativa.
+ * Paquetes virtuales (2026-12-09): el paquete no tiene stock propio; se vende de
+ * sus piezas. `sellable` = min_i floor(exh_i / qty_i) con exh = la suma de las
+ * Exhibiciones activas de la tienda (lo mismo que valida `CheckoutService`). Una
+ * pieza en negativo cuenta como 0. El stock en Bodega se reporta por pieza solo
+ * como pista (no se vende en Caja).
  */
 final class BundleAvailability
 {
@@ -79,7 +77,7 @@ final class BundleAvailability
             return [];
         }
         $stores = $this->storesWithWarehouses($storeIds);
-        $warehouseIds = $stores->flatMap(fn (array $s) => array_filter([$s['exh']?->id, $s['bod']?->id]))->values()->all();
+        $warehouseIds = $stores->flatMap(fn (array $s) => array_filter(array_merge($s['exhs']->pluck('id')->all(), [$s['bod']?->id])))->values()->all();
 
         $productIds = $bundles->flatMap(fn (Product $b) => $b->bundleItems->pluck('component_product_id'))
             ->merge($bundles->pluck('id'))
@@ -114,7 +112,7 @@ final class BundleAvailability
     {
         $components = $this->hydrateComponentNames($components);
         $stores = $this->storesWithWarehouses($storeIds);
-        $warehouseIds = $stores->flatMap(fn (array $s) => array_filter([$s['exh']?->id, $s['bod']?->id]))->values()->all();
+        $warehouseIds = $stores->flatMap(fn (array $s) => array_filter(array_merge($s['exhs']->pluck('id')->all(), [$s['bod']?->id])))->values()->all();
         $productIds = array_values(array_unique(array_filter(array_merge(array_column($components, 'product_id'), [$bundleProductId]))));
         $stockMap = $this->stockMap($productIds, $warehouseIds);
 
@@ -194,7 +192,7 @@ final class BundleAvailability
 
     /**
      * @param list<int> $storeIds
-     * @return Collection<int, array{store:Store, exh:?Warehouse, bod:?Warehouse}>
+     * @return Collection<int, array{store:Store, exh:?Warehouse, exhs:Collection<int,Warehouse>, bod:?Warehouse}>
      */
     private function storesWithWarehouses(array $storeIds): Collection
     {
@@ -211,6 +209,8 @@ final class BundleAvailability
             ->map(fn (Store $store) => [
                 'store' => $store,
                 'exh' => $store->warehouses->firstWhere('type', 'store'),
+                // Todas las Exhibiciones activas: lo mismo que cuenta el cobro.
+                'exhs' => $store->warehouses->where('type', 'store')->values(),
                 'bod' => $store->warehouses->firstWhere('type', 'bodega'),
             ]);
     }
@@ -239,7 +239,7 @@ final class BundleAvailability
 
     /**
      * @param list<array{product_id:int,quantity:int,name:string,sku:string}> $components
-     * @param Collection<int, array{store:Store, exh:?Warehouse, bod:?Warehouse}> $stores
+     * @param Collection<int, array{store:Store, exh:?Warehouse, exhs:Collection<int,Warehouse>, bod:?Warehouse}> $stores
      * @param array<int, array<int, float>> $stockMap
      * @return list<array<string,mixed>>
      */
@@ -249,20 +249,22 @@ final class BundleAvailability
         foreach ($stores as $entry) {
             /** @var Store $store */
             $store = $entry['store'];
-            $exh = $entry['exh'];
             $bod = $entry['bod'];
-            $exhStock = $exh ? ($stockMap[$exh->id] ?? []) : [];
             $bodStock = $bod ? ($stockMap[$bod->id] ?? []) : [];
 
             $rows = [];
-            $combined = [];
+            $exhByProduct = [];
             foreach ($components as $c) {
                 $pid = $c['product_id'];
                 $qty = max(1, $c['quantity']);
-                // Igual que BundleService::assemble: una fila negativa no presta piezas.
-                $e = max(0.0, (float) ($exhStock[$pid] ?? 0));
+                $e = 0.0;
+                foreach ($entry['exhs'] as $wh) {
+                    $e += (float) ($stockMap[$wh->id][$pid] ?? 0);
+                }
+                // Una pieza en negativo (ajuste viejo) cuenta como 0.
+                $e = max(0.0, $e);
                 $b = max(0.0, (float) ($bodStock[$pid] ?? 0));
-                $combined[$pid] = $e + $b;
+                $exhByProduct[$pid] = $e;
                 $rows[] = [
                     'product_id' => $pid,
                     'name' => $c['name'],
@@ -275,9 +277,10 @@ final class BundleAvailability
                     'limiting' => false,
                 ];
             }
-            $max = $exh ? self::maxBuildable($components, $combined) : 0;
+            $hasExh = $entry['exhs']->isNotEmpty();
+            $sellable = $hasExh ? BundleStock::sellable($components, $exhByProduct) : 0;
             foreach ($rows as &$row) {
-                $row['limiting'] = $row['max_from_combined'] === $max;
+                $row['limiting'] = $row['max_from_exhibicion'] === $sellable;
             }
             unset($row);
 
@@ -285,10 +288,14 @@ final class BundleAvailability
                 'store_id' => (int) $store->id,
                 'store_name' => $store->name,
                 'has_bodega' => $bod !== null,
-                'stock_exhibicion' => $bundleProductId !== null ? (float) ($exhStock[$bundleProductId] ?? 0) : 0.0,
-                'stock_bodega' => $bundleProductId !== null ? (float) ($bodStock[$bundleProductId] ?? 0) : 0.0,
-                'max_buildable' => $max,
-                'warning' => $exh ? null : 'Esta tienda no tiene almacén de Exhibición.',
+                // Paquetes virtuales (2026-12-09): cuántos se pueden vender = de sus
+                // piezas en Exhibición. `max_buildable` y `stock_exhibicion` repiten el
+                // número para clientes viejos (app móvil); el paquete no tiene stock propio.
+                'sellable' => $sellable,
+                'max_buildable' => $sellable,
+                'stock_exhibicion' => (float) $sellable,
+                'stock_bodega' => 0.0,
+                'warning' => $hasExh ? null : 'Esta tienda no tiene almacén de Exhibición.',
                 'components' => $rows,
             ];
         }

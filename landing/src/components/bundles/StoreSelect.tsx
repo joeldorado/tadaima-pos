@@ -8,7 +8,7 @@ interface StoreSelectProps {
   onChange: (storeId: number | null) => void;
   /** Texto de la opción "sin tienda" (null). Si se omite, no hay opción nula. */
   allLabel?: string;
-  /** Texto extra por tienda (p. ej. "— puedes armar 3"). */
+  /** Texto extra por tienda (p. ej. "— se pueden vender 3"). */
   optionSuffix?: (store: Store) => string;
   ariaLabel: string;
   disabled?: boolean;

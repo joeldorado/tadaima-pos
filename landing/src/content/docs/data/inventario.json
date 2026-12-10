@@ -250,15 +250,15 @@
     "title": "Paquetes (combos de productos)",
     "category": "Inventario",
     "icon": "package",
-    "summary": "Junta 2 o más productos (o 2 o más tomos) en un paquete con su propio precio y código; se arma con las piezas de la tienda y se vende en Caja como uno solo.",
+    "summary": "Junta 2 o más productos (o 2 o más tomos) en un paquete con su propio precio y código. No se arma ni tiene stock propio: al venderlo en Caja salen sus piezas de Exhibición.",
     "keywords": [
       "paquete",
       "paquetes",
       "combo",
       "kit",
-      "armar",
-      "desarmar",
-      "puedes armar",
+      "se pueden vender",
+      "falta una pieza",
+      "piezas",
       "etiqueta",
       "código de barras",
       "PAQ",
@@ -268,23 +268,25 @@
       "paquete de tomos",
       "PAQT",
       "tomos",
-      "manga nacional"
+      "manga nacional",
+      "armar",
+      "desarmar"
     ],
     "tourId": "paquetes",
-    "updatedAt": "2026-11-30",
+    "updatedAt": "2026-12-09",
     "sections": [
       {
         "heading": "Qué es un paquete",
         "blocks": [
           {
             "kind": "prose",
-            "text": "Un paquete junta 2 o más productos distintos (por ejemplo 2 figuras + 1 llavero) y se vende como UN solo producto, con su propio nombre, precio, clave (PAQ-0001) y código de barras. Tiene stock propio: primero se arma con las piezas de la tienda y después se vende. Así el inventario de piezas sueltas y el de paquetes siempre cuadra."
+            "text": "Un paquete junta 2 o más productos distintos (por ejemplo 2 figuras + 1 llavero) y se vende como UN solo producto, con su propio nombre, precio, clave (PAQ-0001) y código de barras. No tiene stock propio: manda la pieza. Al venderlo en Caja salen sus piezas de Exhibición, así que las mismas piezas se pueden vender sueltas o en paquete, según llegue el cliente."
           },
           {
             "kind": "callout",
             "tone": "gold",
-            "title": "Primero se arma, luego se vende",
-            "text": "Crear un paquete no mueve inventario. Armarlo convierte piezas en paquetes. Venderlo baja solo el paquete: las piezas ya bajaron al armar."
+            "title": "No se arma: se vende directo",
+            "text": "Ya no hay que «armar» paquetes ni mover piezas. Mientras las piezas estén en Exhibición, el paquete se puede cobrar. Si falta una pieza, Caja detiene el cobro y te dice cuál."
           }
         ]
       },
@@ -293,7 +295,7 @@
         "blocks": [
           {
             "kind": "prose",
-            "text": "Paquetes tiene dos pestañas: «Productos» y «Tomos». Los paquetes de tomos funcionan igual que los de productos (asistente, armar, desarmar, etiqueta y venta en Caja), pero van aparte para no revolver: un paquete de tomos lleva solo tomos y un paquete de productos no lleva tomos."
+            "text": "Paquetes tiene dos pestañas: «Productos» y «Tomos». Los paquetes de tomos funcionan igual que los de productos (asistente, etiqueta y venta en Caja), pero van aparte para no revolver: un paquete de tomos lleva solo tomos y un paquete de productos no lleva tomos."
           },
           {
             "kind": "table",
@@ -355,7 +357,7 @@
             "rows": [
               [
                 "Asistente de 3 pasos",
-                "Eliges productos y piezas (con buscador o lector), pones nombre y precio, y decides si armas algunos de una vez. Si cierras a medias, queda como borrador."
+                "Eliges productos y piezas (con buscador o lector), pones nombre y precio, y revisas cuántos se pueden vender en cada tienda. Si cierras a medias, queda como borrador."
               ],
               [
                 "Precio con ahorro",
@@ -370,16 +372,8 @@
                 "Clave consecutiva PAQ-0001, PAQ-0002… y código de barras de 13 dígitos generados solos. Foto opcional."
               ],
               [
-                "«Puedes armar N»",
-                "Por tienda, con lo que hay en Exhibición y Bodega. Te dice qué producto es el que limita."
-              ],
-              [
-                "Armar y desarmar",
-                "Armar toma las piezas (Automático: Exhibición primero y lo que falte de Bodega, o eliges por producto). Desarmar las regresa a Exhibición o a Bodega."
-              ],
-              [
-                "Historial",
-                "Cada armado y desarmado queda registrado: quién, cuándo, en qué tienda, cuántos y de dónde salió cada pieza."
+                "«Se pueden vender N»",
+                "Por tienda, con lo que hay en Exhibición de cada pieza. Si da 0, te dice qué pieza falta y si hay en Bodega."
               ],
               [
                 "Etiqueta",
@@ -391,7 +385,7 @@
               ],
               [
                 "Activar y desactivar",
-                "Un paquete desactivado deja de salir en Caja y conserva todo su historial."
+                "Un paquete desactivado deja de salir en Caja y conserva sus ventas."
               ]
             ]
           }
@@ -412,8 +406,8 @@
                 "detail": "El sistema sugiere el nombre y la clave (PAQ-0001…) y genera solo el código de barras de 13 dígitos. Escribe el precio normal (verás la suma de las piezas sueltas y el ahorro) y, si quieres, el precio Socio para clientes con tarjeta Tadaima."
               },
               {
-                "title": "¿Cuántos armar?",
-                "detail": "Elige «Solo crear» o «Crear y armar ahora». La tabla te dice cuántos puedes armar en cada tienda."
+                "title": "Revisa y crea",
+                "detail": "La tabla te dice cuántos se pueden vender hoy en cada tienda. Al crearlo ya se puede escanear y cobrar en Caja."
               }
             ]
           },
@@ -421,7 +415,7 @@
             "kind": "callout",
             "tone": "info",
             "title": "Crear no mueve inventario",
-            "text": "El paquete nace con stock 0. En Caja aparece «Sin armar» hasta que lo armes desde Paquetes."
+            "text": "Crear el paquete no toca ninguna pieza. Las piezas bajan hasta que se vende."
           }
         ]
       },
@@ -439,41 +433,41 @@
               [
                 "Crear",
                 "No se mueven",
-                "Queda en 0"
-              ],
-              [
-                "Armar",
-                "Bajan: Exhibición primero y lo que falte de Bodega (o de donde tú elijas)",
-                "Suben en Exhibición"
+                "Sin stock propio"
               ],
               [
                 "Vender en Caja",
-                "No se mueven (ya bajaron al armar)",
-                "Baja 1 por cada uno vendido"
+                "Bajan de Exhibición: piezas del paquete × paquetes vendidos",
+                "Nada que bajar"
+              ],
+              [
+                "Vender una pieza suelta",
+                "Baja como siempre",
+                "Se pueden vender menos paquetes"
               ],
               [
                 "Cancelar la venta",
-                "No se mueven",
-                "Regresa armado a Exhibición"
+                "Regresan al almacén de donde salieron",
+                "—"
               ],
               [
-                "Desarmar",
-                "Suben en Exhibición o en Bodega (tú eliges)",
-                "Bajan (solo los que están en Exhibición)"
+                "Borrar el corte",
+                "Regresan al almacén de donde salieron",
+                "—"
               ]
             ]
           },
           {
             "kind": "callout",
             "tone": "info",
-            "title": "¿Cuántos puedo armar?",
-            "text": "Para cada producto se suma lo que hay en Exhibición y en Bodega de la tienda y se divide entre las piezas que lleva el paquete; manda el que alcance para menos. Ejemplo: el paquete lleva 2 Figura A + 1 Llavero B, y hay 16 Figura A (alcanza para 8) y 7 Llavero B (alcanza para 7): puedes armar 7. Si pides más de lo que alcanza, no se arma ninguno y el sistema te dice qué producto falta."
+            "title": "¿Cuántos se pueden vender?",
+            "text": "Para cada pieza se divide lo que hay en Exhibición entre las piezas que lleva el paquete; manda la que alcance para menos. Ejemplo: el paquete lleva 2 Figura A + 1 Llavero B, y en Exhibición hay 6 Figura A (alcanza para 3) y 5 Llavero B (alcanza para 5): se pueden vender 3. La Bodega no cuenta: si la pieza que falta está en Bodega, pásala a Exhibición."
           },
           {
             "kind": "callout",
             "tone": "warn",
-            "title": "El stock de un paquete no se ajusta a mano",
-            "text": "Solo cambia armando, desarmando, vendiendo o cancelando ventas. Si alguna pieza quedó en negativo por un ajuste, al armar cuenta como 0."
+            "title": "Si falta una pieza, no se cobra",
+            "text": "Caja no deja que el stock quede en negativo. Si en la venta no alcanzan las piezas (sueltas y dentro de paquetes suman juntas), te dice cuál falta, cuántas hay y cuántas pide la venta, y ajusta la línea del paquete a lo que sí alcanza."
           }
         ]
       },
@@ -482,72 +476,44 @@
         "blocks": [
           {
             "kind": "prose",
-            "text": "El paquete lleva 2 Figura A + 1 Llavero B. Así cambian las existencias de una tienda paso a paso:"
+            "text": "El paquete lleva 2 Figura A + 1 Llavero B. Así cambian las existencias de Exhibición de una tienda paso a paso:"
           },
           {
             "kind": "table",
             "head": [
-              "Existencias",
+              "Exhibición",
               "Inicio",
-              "Armar 5",
-              "Vender 2",
-              "Cancelar 1 venta",
-              "Desarmar 1"
+              "Vender 2 paquetes",
+              "Vender 1 Figura A suelta",
+              "Cancelar 1 paquete"
             ],
             "rows": [
               [
-                "Figura A · Exhibición",
+                "Figura A",
                 "6",
-                "0",
-                "0",
-                "0",
-                "2"
-              ],
-              [
-                "Figura A · Bodega",
-                "10",
-                "6",
-                "6",
-                "6",
-                "6"
-              ],
-              [
-                "Llavero B · Exhibición",
-                "3",
-                "0",
-                "0",
-                "0",
-                "1"
-              ],
-              [
-                "Llavero B · Bodega",
-                "4",
                 "2",
-                "2",
-                "2",
-                "2"
+                "1",
+                "3"
               ],
               [
-                "Paquete · Exhibición",
-                "0",
+                "Llavero B",
                 "5",
                 "3",
-                "4",
-                "3"
+                "3",
+                "4"
               ],
               [
-                "«Puedes armar»",
-                "7",
-                "2",
-                "2",
-                "2",
-                "3"
+                "«Se pueden vender»",
+                "3",
+                "1",
+                "0 · falta Figura A",
+                "1"
               ]
             ]
           },
           {
             "kind": "prose",
-            "text": "Al armar 5 se necesitan 10 Figura A (6 de Exhibición + 4 de Bodega) y 5 Llavero B (3 + 2). Al vender, las piezas no se tocan. El Desarmar 1 regresa las piezas a Exhibición. El valor del inventario no cambia al armar: las piezas se convierten en paquetes al mismo costo."
+            "text": "Al vender 2 paquetes salen 4 Figura A y 2 Llavero B. Con la Figura A suelta queda 1, que no alcanza para otro paquete (lleva 2): el paquete sale «Agotado · falta una pieza». Al cancelar uno, regresan 2 Figura A y 1 Llavero B."
           }
         ]
       },
@@ -598,7 +564,7 @@
             ],
             "rows": [
               [
-                "Ver paquetes y su stock",
+                "Ver paquetes y cuántos se pueden vender",
                 "Todas las tiendas",
                 "Su tienda",
                 "Su tienda"
@@ -608,12 +574,6 @@
                 "Sí",
                 "Sí",
                 "Sí"
-              ],
-              [
-                "Armar y desarmar",
-                "Cualquier tienda",
-                "Su tienda",
-                "Su tienda"
               ],
               [
                 "Imprimir etiqueta y vender en Caja",
@@ -649,8 +609,8 @@
           {
             "kind": "callout",
             "tone": "warn",
-            "title": "Los paquetes no se trasladan",
-            "text": "Traslados no acepta paquetes. Desármalo aquí, traslada las piezas sueltas como cualquier producto y ármalo en la otra tienda."
+            "title": "Los paquetes no se trasladan ni se apartan",
+            "text": "Traslados no acepta paquetes: traslada sus piezas sueltas y en la otra tienda el paquete se vende de ellas. Tampoco se apartan: aparta sus piezas por separado."
           },
           {
             "kind": "table",
@@ -669,11 +629,15 @@
               ],
               [
                 "Tomos y productos no se revuelven en un mismo paquete",
-                "Arma los tomos en la pestaña Tomos y los demás productos en la pestaña Productos. Si escaneas un tomo en un paquete de productos (o al revés), el asistente te avisa."
+                "Crea los de tomos en la pestaña Tomos y los demás en la pestaña Productos. Si escaneas un tomo en un paquete de productos (o al revés), el asistente te avisa."
               ],
               [
-                "No se vende sin armar",
-                "Ármalo desde Paquetes; en Caja aparece «Sin armar · ve a Paquetes»."
+                "Solo se vende de Exhibición",
+                "Si la pieza que falta está en Bodega, pásala a Exhibición."
+              ],
+              [
+                "El stock de un paquete no se ajusta a mano",
+                "Ajusta el de sus piezas."
               ],
               [
                 "La lista de productos de un paquete no se edita",
@@ -684,22 +648,20 @@
                 "Primero borra el paquete que lo contiene."
               ],
               [
-                "Un paquete con armados o apartados no se borra",
-                "Desarma los armados. Si solo ya no lo vas a vender, desactívalo."
-              ],
-              [
                 "El ticket no lista lo que trae el paquete",
                 "Pon en el nombre lo que incluye."
               ],
               [
                 "En reportes cuenta el paquete, no sus piezas",
-                "Las piezas que van dentro no se suman como vendidas."
+                "Las piezas que salen dentro de un paquete no se suman como vendidas sueltas."
               ]
             ]
           },
           {
-            "kind": "prose",
-            "text": "Borrar un paquete conserva sus ventas, pero se pierde su historial de armados. Por eso, si ya no lo vas a vender, conviene desactivarlo."
+            "kind": "callout",
+            "tone": "info",
+            "title": "Los paquetes que estaban armados",
+            "text": "Los paquetes armados de antes se desarmaron solos (diciembre de 2026): sus piezas regresaron al almacén donde estaba cada paquete y el paquete quedó igual (clave, precios y contenido). Su historial de armados se sigue viendo en el detalle."
           }
         ]
       },
@@ -715,39 +677,31 @@
             "rows": [
               [
                 "¿Al crear un paquete se me descuenta inventario?",
-                "No. Crear solo da de alta el paquete; el inventario se mueve hasta que lo armas."
+                "No. Crear solo da de alta el paquete."
               ],
               [
                 "¿Al vender un paquete se descuentan los productos que trae?",
-                "No, porque ya se descontaron al armarlo. En la venta solo baja el paquete."
+                "Sí. Salen sus piezas de Exhibición: las del paquete por cada paquete vendido."
               ],
               [
-                "¿De dónde toma las piezas al armar?",
-                "De Exhibición primero y lo que falte, de Bodega. Puedes elegir, producto por producto, que salga solo de Exhibición o solo de Bodega."
+                "¿Tengo que armar el paquete antes de venderlo?",
+                "No. Ya no se arma: mientras las piezas estén en Exhibición, se cobra."
               ],
               [
-                "¿Dónde quedan los paquetes armados?",
-                "En la Exhibición de la tienda donde se armaron, listos para Caja."
+                "¿Puedo vender una pieza suelta si está en un paquete?",
+                "Sí. Es la misma pieza: se vende suelta o dentro del paquete, como llegue el cliente. Solo baja cuántos paquetes se pueden vender."
               ],
               [
-                "¿Qué pasa si no alcanzan las piezas?",
-                "No se arma ninguno. El sistema te dice qué producto falta y cuántos paquetes sí puedes armar."
+                "¿Qué pasa si falta una pieza?",
+                "Caja detiene el cobro y te dice qué pieza falta y cuántas hay. En Paquetes también ves cuál falta y si hay en Bodega."
               ],
               [
-                "¿Y si armé de más o me equivoqué?",
-                "Lo desarmas: el paquete baja y las piezas regresan a Exhibición o a Bodega, como elijas."
+                "¿Cuenta lo que hay en Bodega?",
+                "No. En Caja solo se vende de Exhibición, igual que cualquier producto."
               ],
               [
                 "¿Puedo corregir a mano el stock de un paquete?",
-                "No. Solo cambia armando, desarmando, vendiendo o cancelando ventas. Así siempre cuadra con las piezas."
-              ],
-              [
-                "¿Cambia el valor de mi inventario al armar?",
-                "No. Las piezas se convierten en paquetes al mismo costo."
-              ],
-              [
-                "¿Puedo vender un paquete que no he armado?",
-                "No. En Caja aparece «Sin armar · ve a Paquetes». Primero se arma."
+                "No tiene stock propio. Corrige el de sus piezas."
               ],
               [
                 "¿Cómo lo cobro en Caja?",
@@ -755,7 +709,7 @@
               ],
               [
                 "¿Y si el cliente devuelve el paquete?",
-                "Se cancela la venta como siempre y el paquete regresa armado a Exhibición. Si quieres las piezas sueltas, después lo desarmas."
+                "Se cancela la venta como siempre y sus piezas regresan al almacén de donde salieron."
               ],
               [
                 "¿Aplican precio socio, promociones y descuentos?",
@@ -789,7 +743,7 @@
               ],
               [
                 "¿Dónde pongo el precio para socios con tarjeta Tadaima?",
-                "En el campo Precio Socio, junto al precio normal, al crear o al editar el paquete. Es el mismo precio Socio de productos y mangas: se escribe a mano y Caja lo cobra sola al socio activo que no paga con tarjeta. Si lo dejas vacío, el socio paga el precio normal."
+                "En el campo Precio Socio, junto al precio normal, al crear o al editar el paquete. Caja lo cobra sola al socio activo que no paga con tarjeta. Si lo dejas vacío, el socio paga el precio normal."
               ],
               [
                 "¿Qué costo tiene un paquete y cuánto gano?",
@@ -801,15 +755,11 @@
               ],
               [
                 "¿En los reportes veo cuántas piezas se vendieron dentro de paquetes?",
-                "No. El reporte muestra el paquete como el producto vendido; las piezas que trae no se suman como ventas."
+                "No. El reporte muestra el paquete como el producto vendido."
               ],
               [
-                "¿Puedo mandar paquetes a otra tienda?",
-                "No se trasladan. Desármalo, traslada las piezas sueltas y ármalo en la otra tienda."
-              ],
-              [
-                "¿Cada tienda tiene sus propios paquetes?",
-                "El paquete (nombre, precio y contenido) es el mismo para todas. Lo que es de cada tienda son los paquetes armados."
+                "¿Puedo vender el paquete en otra tienda?",
+                "Sí, en cualquier tienda que tenga sus piezas en Exhibición. El paquete (nombre, precio y contenido) es el mismo para todas."
               ],
               [
                 "¿Le puedo cambiar lo que trae?",
@@ -821,15 +771,11 @@
               ],
               [
                 "¿Puedo borrar un paquete?",
-                "Sí, si no tiene armados ni apartados. Sus ventas se conservan, pero se pierde su historial de armados."
+                "Sí, si no tiene apartados. Sus ventas se conservan y sus piezas no se tocan."
               ],
               [
                 "¿Qué es mejor, desactivar o borrar?",
-                "Desactivar: deja de salir en Caja, conserva su historial y lo puedes volver a activar cuando quieras."
-              ],
-              [
-                "¿Puedo meter un paquete dentro de otro, o el mismo producto dos veces?",
-                "Un paquete dentro de otro, no. El mismo producto se agrega una sola vez con su cantidad (por ejemplo ×2)."
+                "Desactivar: deja de salir en Caja y lo puedes volver a activar cuando quieras."
               ],
               [
                 "¿Le puedo hacer etiqueta?",

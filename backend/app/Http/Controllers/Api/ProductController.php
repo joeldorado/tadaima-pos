@@ -144,8 +144,11 @@ class ProductController extends Controller
         // Mismo SQL de stock usado por el filtro out_of_stock/low_stock de abajo
         // Y por el ORDER BY de más adelante (productos sin stock al final,
         // Joel 2026-08-05) — se calcula una sola vez para no duplicarlo.
-        $stockSql = StockSql::total($storeId);
         $bind = StockSql::bindings($storeId);
+        // Paquetes virtuales (2026-12-09): un paquete cuenta con stock si sus piezas
+        // alcanzan (no tiene fila propia). `$stockSql` va con `$stockBind`.
+        $stockSql = StockSql::withBundles(StockSql::total($storeId), $storeId);
+        $stockBind = StockSql::withBundlesBindings($storeId);
 
         if ($request->boolean('no_cost')) {
             // Paridad con el chip del front: NULL O <= 0 cuentan como "sin costo".
@@ -165,16 +168,16 @@ class ProductController extends Controller
                     $query->whereRaw(self::typedStockSql($storeId, 'bodega') . ' > 0', $bind);
                     break;
                 default:
-                    $query->whereRaw("{$stockSql} > 0", $bind);
+                    $query->whereRaw("{$stockSql} > 0", $stockBind);
             }
         }
 
         if ($request->boolean('out_of_stock') || $request->boolean('low_stock')) {
             if ($request->boolean('out_of_stock')) {
-                $query->whereRaw("{$stockSql} = 0", $bind);
+                $query->whereRaw("{$stockSql} = 0", $stockBind);
             } else {
-                $query->whereRaw("{$stockSql} > 0", $bind)
-                    ->whereRaw("{$stockSql} <= ?", [...$bind, $threshold]);
+                $query->whereRaw("{$stockSql} > 0", $stockBind)
+                    ->whereRaw("{$stockSql} <= ?", [...$stockBind, $threshold]);
             }
         }
 
@@ -188,7 +191,8 @@ class ProductController extends Controller
             $inStockSql = $storeId
                 ? "COALESCE((SELECT SUM(i.quantity) FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id WHERE i.product_id = products.id AND w.store_id = ? AND w.type = 'store'), 0)"
                 : 'COALESCE((SELECT SUM(i.quantity) FROM inventory i WHERE i.product_id = products.id), 0)';
-            $query->whereRaw("{$inStockSql} > 0", $bind);
+            // Un paquete entra si sus piezas alcanzan para uno en Exhibición.
+            $query->whereRaw(StockSql::withBundles($inStockSql, $storeId) . ' > 0', $stockBind);
         }
 
         if ($request->boolean('has_promo')) {
@@ -217,10 +221,15 @@ class ProductController extends Controller
         // `is_assigned` (withExists) distingue "asignado con 0" de "no asignado"
         // — ambos calculan stock 0, así que sin esta bandera serían iguales.
         if ($storeId) {
+            // Un paquete no tiene renglón de inventario propio (se vende de sus
+            // piezas, 2026-12-09): está en todas las tiendas.
             if (! $request->boolean('include_unassigned')) {
-                $query->whereHas('inventory', fn ($q) =>
-                    $q->whereHas('warehouse', fn ($wq) =>
-                        $wq->where('store_id', $storeId)
+                $query->where(fn ($w) => $w
+                    ->where('products.product_type', Product::TYPE_BUNDLE)
+                    ->orWhereHas('inventory', fn ($q) =>
+                        $q->whereHas('warehouse', fn ($wq) =>
+                            $wq->where('store_id', $storeId)
+                        )
                     )
                 );
             }
@@ -238,7 +247,7 @@ class ProductController extends Controller
         // incluso sobre "más vendidos" — un producto agotado no se antepone
         // a uno con stock aunque venda más. No se filtra/elimina nada, solo
         // se reordena.
-        $query->orderByRaw("({$stockSql}) = 0", $bind);
+        $query->orderByRaw("({$stockSql}) = 0", $stockBind);
 
         // Order by top sellers (last 30 days) when ?sort=top. The withCount
         // counts sale_items joined within the last 30 days; we order desc by
@@ -257,13 +266,13 @@ class ProductController extends Controller
             case 'stock_desc':
                 // Más piezas primero (modal sin costo, 2026-09-25): capturar primero
                 // el costo de lo que más pesa en inventario. Desempate estable por id.
-                $query->orderByRaw("{$stockSql} DESC", $bind)->orderBy('id', 'asc');
+                $query->orderByRaw("{$stockSql} DESC", $stockBind)->orderBy('id', 'asc');
                 break;
             case 'stock_asc':
                 // Menos piezas primero (filtro "Productos", 2026-10-10). Los
                 // agotados (0) ya quedan al final por el orderByRaw de arriba
                 // — aquí ordenamos lo que SÍ tiene piezas, de menos a más.
-                $query->orderByRaw("{$stockSql} ASC", $bind)->orderBy('id', 'asc');
+                $query->orderByRaw("{$stockSql} ASC", $stockBind)->orderBy('id', 'asc');
                 break;
             case 'price_desc':
                 // Precio normal (nivel A, price_1) de mayor a menor. NULLS LAST
@@ -295,6 +304,12 @@ class ProductController extends Controller
             : $query->get();
 
         $items = $perPage > 0 ? $products->items() : $products;
+
+        // Paquetes virtuales (2026-12-09): su stock en la tienda sale de sus piezas.
+        // Dos consultas, solo si la página trae paquetes.
+        if ($storeId) {
+            self::attachBundleStock(collect($items), $storeId);
+        }
 
         $collection = $light
             ? ProductLightResource::collection($items)
@@ -410,6 +425,31 @@ class ProductController extends Controller
         }
 
         return $this->success($data);
+    }
+
+    /**
+     * Paquetes virtuales (2026-12-09): pone en cada paquete de la página lo que
+     * hay en la tienda (`stock_exhibicion` = cuántos salen de sus piezas en
+     * Exhibición, `stock_bodega` = 0) y sus piezas con su stock
+     * (`bundle_components`), para que Caja sepa cuántos puede vender y qué falta.
+     *
+     * @param \Illuminate\Support\Collection<int, Product> $items
+     */
+    private static function attachBundleStock(\Illuminate\Support\Collection $items, int $storeId): void
+    {
+        $bundles = $items->filter(fn ($p) => $p instanceof Product && $p->isBundle());
+        if ($bundles->isEmpty()) {
+            return;
+        }
+        $stock = \App\Support\BundleStock::forStore($storeId, $bundles->pluck('id')->map(fn ($id) => (int) $id)->all());
+        foreach ($bundles as $bundle) {
+            $data = $stock[(int) $bundle->id] ?? ['sellable' => 0, 'components' => []];
+            $bundle->setAttribute('stock_exhibicion', (float) $data['sellable']);
+            $bundle->setAttribute('stock_bodega', 0.0);
+            // Un paquete está en todas las tiendas: no hay «No asignado».
+            $bundle->setAttribute('is_assigned', true);
+            $bundle->setAttribute('bundle_components', $data['components']);
+        }
     }
 
     /**

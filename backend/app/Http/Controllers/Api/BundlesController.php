@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\AssembleBundleRequest;
-use App\Http\Requests\DisassembleBundleRequest;
 use App\Http\Requests\PreviewBundleRequest;
 use App\Http\Requests\StoreBundleRequest;
 use App\Http\Requests\UpdateBundleRequest;
@@ -14,7 +12,6 @@ use App\Http\Resources\BundleAssemblyResource;
 use App\Http\Resources\BundleResource;
 use App\Models\BundleAssembly;
 use App\Models\Product;
-use App\Models\Store;
 use App\Models\User;
 use App\Services\BundleAvailability;
 use App\Services\BundleService;
@@ -33,6 +30,8 @@ use Illuminate\Http\Request;
  */
 class BundlesController extends Controller
 {
+    private const NO_ASSEMBLY = 'Los paquetes ya no se arman: se venden directo de sus piezas en Exhibición.';
+
     private const DEFAULT_PER_PAGE = 50;
 
     private const MAX_PER_PAGE = 200;
@@ -202,34 +201,23 @@ class BundlesController extends Controller
             : 'Paquete eliminado.');
     }
 
-    /** POST /bundles/{id}/assemble */
-    public function assemble(AssembleBundleRequest $request, int $id): JsonResponse
+    /**
+     * POST /bundles/{id}/assemble y /disassemble — ya no existen (2026-12-09).
+     * Los paquetes no se arman: se venden directo de sus piezas. La ruta queda para
+     * que un cliente viejo (app móvil, pestaña abierta) reciba un 422 claro.
+     */
+    public function assemble(int $id): JsonResponse
     {
-        return $this->mutateStock($request, $id, function (Product $bundle, Store $store, User $user) use ($request) {
-            return $this->service->assemble(
-                $bundle,
-                $store,
-                (int) $request->validated('quantity'),
-                $user,
-                $request->validated('notes'),
-                $request->sourcesMap(),
-            );
-        }, fn (BundleAssembly $a, Store $s) => "Se armaron {$a->quantity} paquete(s) en {$s->name}.");
+        Product::query()->bundles()->findOrFail($id);
+
+        return $this->error(self::NO_ASSEMBLY, 422);
     }
 
-    /** POST /bundles/{id}/disassemble */
-    public function disassemble(DisassembleBundleRequest $request, int $id): JsonResponse
+    public function disassemble(int $id): JsonResponse
     {
-        return $this->mutateStock($request, $id, function (Product $bundle, Store $store, User $user) use ($request) {
-            return $this->service->disassemble(
-                $bundle,
-                $store,
-                (int) $request->validated('quantity'),
-                $user,
-                $request->validated('notes'),
-                (string) ($request->validated('destination') ?? BundleService::SOURCE_STORE),
-            );
-        }, fn (BundleAssembly $a, Store $s) => "Se desarmaron {$a->quantity} paquete(s) en {$s->name}.");
+        Product::query()->bundles()->findOrFail($id);
+
+        return $this->error(self::NO_ASSEMBLY, 422);
     }
 
     /** GET /bundles/{id}/assemblies?store_id=&page=&per_page= */
@@ -265,37 +253,6 @@ class BundlesController extends Controller
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
-    /**
-     * @param callable(Product, Store, User): BundleAssembly $action
-     * @param callable(BundleAssembly, Store): string $message
-     */
-    private function mutateStock(Request $request, int $id, callable $action, callable $message): JsonResponse
-    {
-        $bundle = Product::query()->bundles()->findOrFail($id);
-        $storeId = (int) $request->validated('store_id');
-        if ($resp = $this->storeScopeError($request, $storeId)) {
-            return $resp;
-        }
-        $store = Store::query()->findOrFail($storeId);
-        if (! $store->active) {
-            return $this->error('Esa tienda está inactiva.', 422);
-        }
-
-        try {
-            $assembly = $action($bundle, $store, $request->user());
-        } catch (\DomainException $e) {
-            return $this->error($e->getMessage(), 422);
-        }
-
-        $assembly->load(['store:id,name', 'warehouse:id,name,type', 'user:id,name']);
-        $fresh = $this->baseQuery()->findOrFail($id);
-
-        return $this->success([
-            'assembly' => (new BundleAssemblyResource($assembly))->resolve($request),
-            'bundle' => $this->present($request, $fresh, requestedStoreId: $storeId),
-        ], $message($assembly, $store));
-    }
-
     private function baseQuery(): Builder
     {
         return Product::query()
@@ -304,10 +261,7 @@ class BundlesController extends Controller
                 'price',
                 'images',
                 'bundleItems.component' => fn ($q) => $q->with(['price', 'images']),
-            ])
-            ->withSum('inventory', 'quantity')
-            // Candado real de composición: alguna fila de inventory ≠ 0 (no la suma).
-            ->withExists(['inventory as has_nonzero_stock' => fn ($q) => $q->where('quantity', '!=', 0)]);
+            ]);
     }
 
     /** @return array<string,mixed> */
@@ -318,9 +272,7 @@ class BundlesController extends Controller
         $bundle->loadMissing(['price', 'images', 'bundleItems.component.price', 'bundleItems.component.images']);
 
         $resource = (new BundleResource($bundle))
-            ->withAvailability($this->availability->availabilityFor($bundle, $storeIds))
-            ->withStockTotal($this->service->totalStock($bundle))
-            ->withCompositionLocked($this->service->hasStock($bundle));
+            ->withAvailability($this->availability->availabilityFor($bundle, $storeIds));
 
         if ($withHistory) {
             $history = BundleAssembly::query()

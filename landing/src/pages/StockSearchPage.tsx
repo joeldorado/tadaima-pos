@@ -196,7 +196,8 @@ const STOCK_ACCENT = {
 
 const PER_PAGE = 50
 
-const PRODUCT_TYPE_LABELS = { product: 'Productos', manga: 'Tomos', bundle: 'Paquetes' } as const
+// Sin «Paquetes» (2026-12-09): un paquete no tiene existencias propias, se vende de sus piezas.
+const PRODUCT_TYPE_LABELS = { product: 'Productos', manga: 'Tomos' } as const
 
 interface ExportMeta {
   searchText?: string | undefined
@@ -409,7 +410,7 @@ export function StockSearchPage() {
   const [compareQty, setCompareQty] = useState<string>('')
   const [categoryId, setCategoryId] = useState<number | ''>('')
   const [categorySearch, setCategorySearch] = useState('')
-  const [productType, setProductType] = useState<'product' | 'manga' | 'bundle' | ''>('')
+  const [productType, setProductType] = useState<'product' | 'manga' | ''>('')
   // Dropdown abierto con el listado completo al hacer clic (2026-10-10), no
   // solo al escribir — antes había que teclear para verlo.
   const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false)
@@ -623,8 +624,7 @@ export function StockSearchPage() {
               { value: '', label: 'Todos' },
               { value: 'product', label: 'Productos' },
               { value: 'manga', label: 'Tomos' },
-              { value: 'bundle', label: 'Paquetes' },
-            ] as { value: '' | 'product' | 'manga' | 'bundle'; label: string }[]).map(opt => (
+            ] as { value: '' | 'product' | 'manga'; label: string }[]).map(opt => (
               <button
                 key={opt.value}
                 onClick={() => setProductType(opt.value)}

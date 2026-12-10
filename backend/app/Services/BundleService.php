@@ -5,15 +5,10 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Http\Controllers\Api\ProductController;
-use App\Models\BundleAssembly;
-use App\Models\Inventory;
-use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\ProductBundleItem;
-use App\Models\Store;
 use App\Models\SystemLog;
 use App\Models\User;
-use App\Models\Warehouse;
 use App\Support\BundleCodes;
 use App\Support\BundleCost;
 use App\Support\BundleKind;
@@ -24,31 +19,18 @@ use Illuminate\Support\Facades\Storage;
 
 /**
  * Paquetes (2026-10-07): un paquete es una fila de `products`
- * (product_type='bundle') compuesta por 2+ productos con cantidad. Su stock
- * vive en `inventory` como el de cualquier producto, así Caja, cobro,
- * cancelaciones y reportes no se enteran. Lo que SÍ es propio del paquete:
+ * (product_type='bundle') compuesta por 2+ productos con cantidad.
  *
- * - Armar N en una tienda: saca N×qty de cada componente (Exhibición y/o
- *   Bodega de esa tienda, según `source`) y mete N paquetes en Exhibición.
- * - Desarmar N: saca N paquetes de Exhibición y regresa las piezas al
- *   almacén elegido (Exhibición por default).
- * - "Puedes armar" por tienda = min_i floor((exh_i + bod_i) / qty_i).
- *
- * Los movimientos usan el tipo existente `transferencia` (signo = cantidad)
- * con reference "PAQ-{id}" para no alterar el CHECK de inventory_movements;
- * la bitácora legible es `bundle_assemblies`.
+ * Paquetes virtuales (2026-12-09, decisión de Joel): el paquete YA NO tiene
+ * stock propio ni se arma. Al venderlo, `CheckoutService` descuenta sus piezas
+ * de Exhibición; lo que hay de un paquete = min_i floor(exh_i / qty_i)
+ * (`App\Support\BundleStock`). Aquí solo queda el CRUD (composición siempre
+ * editable: cada venta guarda qué piezas salieron) y el costo (Σ piezas).
+ * `bundle_assemblies` queda como historial de solo lectura de los armados viejos.
  */
 final class BundleService
 {
     public const MIN_COMPONENTS = 2;
-
-    public const MOVEMENT_TYPE = 'transferencia';
-
-    public const SOURCE_AUTO = 'auto';
-
-    public const SOURCE_STORE = 'store';
-
-    public const SOURCE_BODEGA = 'bodega';
 
     private const CREATE_ATTEMPTS = 3;
 
@@ -160,7 +142,6 @@ final class BundleService
 
             $componentsDiff = null;
             if (array_key_exists('components', $data) && $data['components'] !== null) {
-                $this->assertCompositionEditable($locked);
                 $old = $locked->bundleItems()->get()->map(fn (ProductBundleItem $i) => ['product_id' => $i->component_product_id, 'quantity' => $i->quantity])->values()->all();
                 $components = $this->loadAndValidateComponents($data['components'], BundleKind::of($locked), $locked->id);
                 $locked->bundleItems()->delete();
@@ -192,22 +173,19 @@ final class BundleService
         });
     }
 
-    /** Borra el paquete (ninguna fila de inventory ≠ 0 y sin apartados). Devuelve cuántas ventas lo referencian. */
+    /**
+     * Borra el paquete (sin apartados). Desde 2026-12-09 el paquete no tiene stock
+     * propio (se vende de sus piezas), así que no hay nada que desarmar antes.
+     * Devuelve cuántas ventas lo referencian.
+     */
     public function delete(Product $bundle, User $user): int
     {
         $this->assertIsBundle($bundle);
         $imagePaths = $bundle->images->pluck('image_path')->all();
 
-        // Todo bajo el lock del producto: un armado concurrente no puede meter
-        // stock entre la validación y el borrado (inventory es cascade).
+        // Todo bajo el lock del producto: una edición concurrente no se cruza con el borrado.
         $salesCount = DB::transaction(function () use ($bundle, $user) {
             $locked = $this->lockProduct($bundle->id);
-
-            if ($lock = $this->stockLock($locked)) {
-                throw new \DomainException('No se puede eliminar: '.($lock['assembled'] > 0
-                    ? "hay {$this->fmtQty($lock['assembled'])} paquete(s) armados. Desármalos primero."
-                    : "el paquete tiene inventario negativo ({$this->fmtQty($lock['negative'])}) en alguna tienda. Corrige ese ajuste primero."));
-            }
 
             $layaways = DB::table('layaways')->where('product_id', $locked->id)->count();
             if ($layaways > 0) {
@@ -259,57 +237,6 @@ final class BundleService
         }
     }
 
-    public function assertCompositionEditable(Product $bundle): void
-    {
-        $lock = $this->stockLock($bundle);
-        if ($lock === null) {
-            return;
-        }
-        if ($lock['assembled'] > 0) {
-            $n = $this->fmtQty($lock['assembled']);
-            throw new \DomainException("No puedes cambiar los componentes mientras haya paquetes armados (stock: {$n}). Desarma primero.");
-        }
-        $n = $this->fmtQty($lock['negative']);
-        throw new \DomainException("No puedes cambiar los componentes: el paquete tiene inventario negativo ({$n}) en alguna tienda. Corrige ese ajuste primero.");
-    }
-
-    /** Suma de todas las filas de inventory del paquete (para mostrar `stock_total`; NO es el candado). */
-    public function totalStock(Product $bundle): float
-    {
-        return (float) Inventory::query()->where('product_id', $bundle->id)->sum('quantity');
-    }
-
-    /**
-     * Candado de stock para borrar / editar la composición (2026-10-08). Mira
-     * CADA fila de `inventory` del paquete (≠ 0), no la suma: una fila negativa
-     * en otra tienda (ajuste viejo) podía dejar la suma en 0 y colar el borrado
-     * con paquetes armados. Devuelve null si todas las filas están en 0.
-     *
-     * @return array{assembled: float, negative: float}|null  Σ filas > 0 y Σ filas < 0
-     */
-    public function stockLock(Product $bundle): ?array
-    {
-        $qtys = Inventory::query()
-            ->where('product_id', $bundle->id)
-            ->where('quantity', '!=', 0)
-            ->pluck('quantity')
-            ->map(fn ($q) => (float) $q);
-        if ($qtys->isEmpty()) {
-            return null;
-        }
-
-        return [
-            'assembled' => (float) $qtys->filter(fn (float $q) => $q > 0)->sum(),
-            'negative' => (float) $qtys->filter(fn (float $q) => $q < 0)->sum(),
-        ];
-    }
-
-    /** True si alguna fila de `inventory` del paquete es ≠ 0 (una negativa también cuenta). */
-    public function hasStock(Product $bundle): bool
-    {
-        return Inventory::query()->where('product_id', $bundle->id)->where('quantity', '!=', 0)->exists();
-    }
-
     /**
      * Costo del paquete = Σ(costo componente × qty); null si algún componente no
      * tiene costo (fórmula en BundleCost; cuando cambia el costo de una pieza lo
@@ -333,215 +260,6 @@ final class BundleService
         }
 
         return $new;
-    }
-
-    // ─── Armado ───────────────────────────────────────────────────────────────
-
-    /**
-     * @param array<int,string> $sources  product_id => auto|store|bodega (faltante = auto)
-     */
-    public function assemble(Product $bundle, Store $store, int $quantity, User $user, ?string $notes = null, array $sources = []): BundleAssembly
-    {
-        if ($quantity < 1) {
-            throw new \DomainException('La cantidad a armar debe ser al menos 1.');
-        }
-
-        return DB::transaction(function () use ($bundle, $store, $quantity, $user, $notes, $sources) {
-            $locked = $this->lockProduct($bundle->id);
-            $this->assertIsBundle($locked);
-
-            $items = ProductBundleItem::query()
-                ->where('bundle_product_id', $locked->id)
-                ->with('component:id,name,sku,cost,active')
-                ->orderBy('component_product_id')
-                ->get();
-            if ($items->count() < self::MIN_COMPONENTS) {
-                throw new \DomainException('El paquete no tiene componentes válidos. Edítalo antes de armarlo.');
-            }
-            foreach ($sources as $pid => $mode) {
-                if (! $items->contains('component_product_id', (int) $pid)) {
-                    throw new \DomainException("El producto #{$pid} no es componente de este paquete.");
-                }
-                if (! in_array($mode, [self::SOURCE_AUTO, self::SOURCE_STORE, self::SOURCE_BODEGA], true)) {
-                    throw new \DomainException('Origen inválido: elige Automático, Exhibición o Bodega.');
-                }
-            }
-
-            $exh = $this->exhibicion($store);
-            $bod = $this->bodega($store);
-            $warehouseIds = array_values(array_filter([$exh->id, $bod?->id]));
-
-            // Un solo SELECT ... FOR UPDATE de componentes + paquete, ordenado por
-            // product_id (mismo orden que CheckoutService::reserveStock → sin deadlocks).
-            $productIds = $items->pluck('component_product_id')->push($locked->id)->map(fn ($id) => (int) $id)->sort()->values()->all();
-            $rows = Inventory::query()
-                ->lockForUpdate()
-                ->whereIn('product_id', $productIds)
-                ->whereIn('warehouse_id', $warehouseIds)
-                ->orderBy('product_id')
-                ->orderBy('warehouse_id')
-                ->get()
-                ->groupBy('product_id');
-
-            $snapshot = [];
-            foreach ($items as $item) {
-                $pid = (int) $item->component_product_id;
-                $name = $item->component?->name ?? "Producto #{$pid}";
-                $need = (int) $item->quantity * $quantity;
-                $mode = $sources[$pid] ?? self::SOURCE_AUTO;
-
-                $rowExh = $rows->get($pid)?->firstWhere('warehouse_id', $exh->id);
-                $rowBod = $bod ? $rows->get($pid)?->firstWhere('warehouse_id', $bod->id) : null;
-                // Un inventario negativo (ajuste viejo) no "presta" piezas.
-                $availExh = max(0.0, (float) ($rowExh?->quantity ?? 0));
-                $availBod = max(0.0, (float) ($rowBod?->quantity ?? 0));
-
-                [$fromExh, $fromBod] = $this->planTake($mode, $need, $availExh, $availBod, $bod !== null, $name, $store->name, (int) $item->quantity);
-
-                if ($fromExh > 0) {
-                    $rowExh->decrement('quantity', $fromExh);
-                    $this->movement($pid, $exh->id, -$fromExh, $locked, $user, "Armado de paquete «{$locked->name}» ×{$quantity}");
-                }
-                if ($fromBod > 0) {
-                    $rowBod->decrement('quantity', $fromBod);
-                    $this->movement($pid, $bod->id, -$fromBod, $locked, $user, "Armado de paquete «{$locked->name}» ×{$quantity} (desde Bodega)");
-                }
-
-                $snapshot[] = [
-                    'product_id' => $pid,
-                    'name' => $name,
-                    'sku' => $item->component?->sku ?? '',
-                    'qty_per_bundle' => (int) $item->quantity,
-                    'total_qty' => $need,
-                    'from_store_qty' => $fromExh,
-                    'from_bodega_qty' => $fromBod,
-                    'unit_cost' => $item->component?->cost !== null ? (float) $item->component->cost : null,
-                ];
-            }
-
-            $bundleRow = Inventory::query()->lockForUpdate()->firstOrCreate(
-                ['product_id' => $locked->id, 'warehouse_id' => $exh->id],
-                ['quantity' => 0],
-            );
-            $bundleRow->increment('quantity', $quantity);
-            $this->movement($locked->id, $exh->id, $quantity, $locked, $user, "Armado de {$quantity} paquete(s)");
-
-            $this->syncCost($locked);
-
-            $assembly = BundleAssembly::create([
-                'bundle_product_id' => $locked->id,
-                'store_id' => $store->id,
-                'warehouse_id' => $exh->id,
-                'user_id' => $user->id,
-                'type' => BundleAssembly::TYPE_ARMADO,
-                'quantity' => $quantity,
-                'components_snapshot' => $snapshot,
-                'notes' => $this->cleanText($notes),
-            ]);
-
-            SystemLog::write(
-                action: 'bundle.assembled',
-                description: "Armados {$quantity} × «{$locked->name}» en {$store->name}",
-                userId: $user->id,
-                entityType: 'bundle',
-                entityId: $locked->id,
-                meta: ['store_id' => $store->id, 'quantity' => $quantity, 'assembly_id' => $assembly->id, 'components' => $snapshot],
-            );
-
-            return $assembly;
-        });
-    }
-
-    public function disassemble(Product $bundle, Store $store, int $quantity, User $user, ?string $notes = null, string $destination = self::SOURCE_STORE): BundleAssembly
-    {
-        if ($quantity < 1) {
-            throw new \DomainException('La cantidad a desarmar debe ser al menos 1.');
-        }
-        if (! in_array($destination, [self::SOURCE_STORE, self::SOURCE_BODEGA], true)) {
-            throw new \DomainException('Destino inválido: elige Exhibición o Bodega.');
-        }
-
-        return DB::transaction(function () use ($bundle, $store, $quantity, $user, $notes, $destination) {
-            $locked = $this->lockProduct($bundle->id);
-            $this->assertIsBundle($locked);
-
-            $items = ProductBundleItem::query()
-                ->where('bundle_product_id', $locked->id)
-                ->with('component:id,name,sku,cost')
-                ->orderBy('component_product_id')
-                ->get();
-            if ($items->isEmpty()) {
-                throw new \DomainException('El paquete no tiene componentes registrados.');
-            }
-
-            $exh = $this->exhibicion($store);
-            $dest = $destination === self::SOURCE_BODEGA
-                ? ($this->bodega($store) ?? throw new \DomainException("La tienda {$store->name} no tiene Bodega. Regresa las piezas a Exhibición."))
-                : $exh;
-
-            // Mismo orden de lock que assemble(): componentes + paquete por product_id.
-            $productIds = $items->pluck('component_product_id')->push($locked->id)->map(fn ($id) => (int) $id)->sort()->values()->all();
-            $rows = Inventory::query()
-                ->lockForUpdate()
-                ->whereIn('product_id', $productIds)
-                ->whereIn('warehouse_id', array_values(array_unique([$exh->id, $dest->id])))
-                ->orderBy('product_id')
-                ->get()
-                ->groupBy('product_id');
-
-            $bundleRow = $rows->get($locked->id)?->firstWhere('warehouse_id', $exh->id);
-            $avail = (float) ($bundleRow?->quantity ?? 0);
-            if ($avail < $quantity) {
-                $n = $this->fmtQty($avail);
-                throw new \DomainException("Solo hay {$n} paquete(s) «{$locked->name}» armados en Exhibición de {$store->name}; no puedes desarmar {$quantity}.");
-            }
-            $bundleRow->decrement('quantity', $quantity);
-            $this->movement($locked->id, $exh->id, -$quantity, $locked, $user, "Desarmado de {$quantity} paquete(s)");
-
-            $snapshot = [];
-            foreach ($items as $item) {
-                $pid = (int) $item->component_product_id;
-                $qty = (int) $item->quantity * $quantity;
-                $row = $rows->get($pid)?->firstWhere('warehouse_id', $dest->id)
-                    ?? Inventory::query()->lockForUpdate()->firstOrCreate(['product_id' => $pid, 'warehouse_id' => $dest->id], ['quantity' => 0]);
-                $row->increment('quantity', $qty);
-                $this->movement($pid, $dest->id, $qty, $locked, $user, "Desarmado de paquete «{$locked->name}» ×{$quantity} → {$dest->name}");
-
-                $snapshot[] = [
-                    'product_id' => $pid,
-                    'name' => $item->component?->name ?? "Producto #{$pid}",
-                    'sku' => $item->component?->sku ?? '',
-                    'qty_per_bundle' => (int) $item->quantity,
-                    'total_qty' => $qty,
-                    'to_warehouse' => $destination,
-                    'unit_cost' => $item->component?->cost !== null ? (float) $item->component->cost : null,
-                ];
-            }
-
-            $this->syncCost($locked);
-
-            $assembly = BundleAssembly::create([
-                'bundle_product_id' => $locked->id,
-                'store_id' => $store->id,
-                'warehouse_id' => $dest->id,
-                'user_id' => $user->id,
-                'type' => BundleAssembly::TYPE_DESARMADO,
-                'quantity' => $quantity,
-                'components_snapshot' => $snapshot,
-                'notes' => $this->cleanText($notes),
-            ]);
-
-            SystemLog::write(
-                action: 'bundle.disassembled',
-                description: "Desarmados {$quantity} × «{$locked->name}» en {$store->name} → {$dest->name}",
-                userId: $user->id,
-                entityType: 'bundle',
-                entityId: $locked->id,
-                meta: ['store_id' => $store->id, 'quantity' => $quantity, 'destination' => $destination, 'assembly_id' => $assembly->id, 'components' => $snapshot],
-            );
-
-            return $assembly;
-        });
     }
 
     // ─── Privados ─────────────────────────────────────────────────────────────
@@ -635,82 +353,6 @@ final class BundleService
         }
     }
 
-    /**
-     * Decide de dónde salen las piezas de un componente.
-     *
-     * @return array{0:float,1:float}  [desde Exhibición, desde Bodega]
-     */
-    private function planTake(string $mode, int $need, float $availExh, float $availBod, bool $hasBodega, string $name, string $storeName, int $perBundle): array
-    {
-        if ($mode === self::SOURCE_STORE) {
-            if ($availExh < $need) {
-                throw new \DomainException("Stock insuficiente de «{$name}» en Exhibición de {$storeName}. Disponible: {$this->fmtQty($availExh)}, requerido: {$need}.");
-            }
-
-            return [(float) $need, 0.0];
-        }
-
-        if ($mode === self::SOURCE_BODEGA) {
-            if (! $hasBodega) {
-                throw new \DomainException("La tienda {$storeName} no tiene Bodega.");
-            }
-            if ($availBod < $need) {
-                throw new \DomainException("Stock insuficiente de «{$name}» en Bodega de {$storeName}. Disponible: {$this->fmtQty($availBod)}, requerido: {$need}.");
-            }
-
-            return [0.0, (float) $need];
-        }
-
-        $total = $availExh + $availBod;
-        if ($total < $need) {
-            $maxPacks = (int) floor($total / max(1, $perBundle));
-            throw new \DomainException(
-                "Stock insuficiente de «{$name}» en {$storeName}: Exhibición {$this->fmtQty($availExh)} + Bodega {$this->fmtQty($availBod)} = {$this->fmtQty($total)}, requerido: {$need}. Puedes armar máximo {$maxPacks} paquete(s)."
-            );
-        }
-        $fromExh = min((float) $need, $availExh);
-
-        return [$fromExh, (float) $need - $fromExh];
-    }
-
-    private function movement(int $productId, int $warehouseId, float|int $signedQty, Product $bundle, User $user, string $notes): void
-    {
-        InventoryMovement::create([
-            'product_id' => $productId,
-            'warehouse_id' => $warehouseId,
-            'type' => self::MOVEMENT_TYPE,
-            'quantity' => $signedQty,
-            'reference' => "PAQ-{$bundle->id}",
-            'notes' => $notes,
-            'user_id' => $user->id,
-        ]);
-    }
-
-    private function exhibicion(Store $store): Warehouse
-    {
-        $wh = Warehouse::query()
-            ->where('store_id', $store->id)
-            ->where('type', 'store')
-            ->where('active', true)
-            ->orderBy('id')
-            ->first();
-        if (! $wh) {
-            throw new \DomainException("La tienda «{$store->name}» no tiene almacén de Exhibición.");
-        }
-
-        return $wh;
-    }
-
-    private function bodega(Store $store): ?Warehouse
-    {
-        return Warehouse::query()
-            ->where('store_id', $store->id)
-            ->where('type', 'bodega')
-            ->where('active', true)
-            ->orderBy('id')
-            ->first();
-    }
-
     private function cleanCode(mixed $value): ?string
     {
         $v = trim((string) ($value ?? ''));
@@ -723,10 +365,5 @@ final class BundleService
         $v = trim((string) ($value ?? ''));
 
         return $v === '' ? null : $v;
-    }
-
-    private function fmtQty(float $qty): string
-    {
-        return rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.');
     }
 }

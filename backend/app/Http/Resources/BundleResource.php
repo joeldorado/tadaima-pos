@@ -23,10 +23,6 @@ class BundleResource extends JsonResource
 
     private ?Collection $assemblies = null;
 
-    private ?float $stockTotal = null;
-
-    private ?bool $compositionLocked = null;
-
     /** @param list<array<string,mixed>> $rows */
     public function withAvailability(array $rows): self
     {
@@ -42,21 +38,6 @@ class BundleResource extends JsonResource
         return $this;
     }
 
-    public function withStockTotal(float $stockTotal): self
-    {
-        $this->stockTotal = $stockTotal;
-
-        return $this;
-    }
-
-    /** Candado de composición = alguna fila de inventory ≠ 0 (BundleService::hasStock). */
-    public function withCompositionLocked(bool $locked): self
-    {
-        $this->compositionLocked = $locked;
-
-        return $this;
-    }
-
     public function toArray(Request $request): array
     {
         $user = $request->user();
@@ -64,10 +45,11 @@ class BundleResource extends JsonResource
 
         $items = $this->relationLoaded('bundleItems') ? $this->bundleItems : collect();
         $firstImage = $this->relationLoaded('images') ? $this->images->first() : null;
-        $stockTotal = $this->stockTotal ?? (float) ($this->inventory_sum_quantity ?? 0);
-        // El candado mira filas ≠ 0, no la suma (una negativa en otra tienda
-        // también bloquea); `has_nonzero_stock` lo trae withExists() del listado.
-        $compositionLocked = $this->compositionLocked ?? (bool) ($this->has_nonzero_stock ?? ($stockTotal != 0.0));
+        // Paquetes virtuales (2026-12-09): no hay stock propio. `stock_total` = lo que
+        // se puede vender sumando las tiendas consultadas (de sus piezas en Exhibición)
+        // y la composición siempre se edita (cada venta guarda qué piezas salieron).
+        $stockTotal = (float) array_sum(array_map(fn (array $row) => (float) ($row['sellable'] ?? 0), $this->availability ?? []));
+        $compositionLocked = false;
 
         $suggested = 0.0;
         $components = $items->map(function (ProductBundleItem $item) use ($canViewCost, &$suggested) {

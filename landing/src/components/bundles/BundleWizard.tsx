@@ -1,25 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Tag } from "lucide-react";
 import { toast } from "sonner";
-import { assembleBundle, createBundle, uploadProductImage, type Bundle, type BundleKind, type Store } from "@tadaima/api";
+import { createBundle, uploadProductImage, type Bundle, type BundleKind, type Store } from "@tadaima/api";
 import { useAuth } from "@tadaima/auth";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { draftKeyFor, useFormDraft } from "@/hooks/useFormDraft";
 import { useBundleCache, useBundlePreviewQuery, type BundleViewer } from "@/hooks/queries/useBundles";
 import { generateEan13 } from "@/lib/barcode";
 import {
-  assembleErrorText, draftLines, draftToInput, emptyDraft, isEmptyBundleDraft, nextSku, skuPrefixFor, suggestBundleName,
-  validateArmado, validateComponentes, validateDatos, type BundleDraft,
+  bundleErrorText, draftLines, draftToInput, emptyDraft, isEmptyBundleDraft, nextSku, skuPrefixFor, suggestBundleName,
+  validateComponentes, validateDatos, type BundleDraft,
 } from "@/lib/bundleDraft";
-import { maxBuildable, priceSum } from "@/lib/bundleMath";
+import { maxSellable, priceSum } from "@/lib/bundleMath";
 import { PromoButton } from "@/components/promos/PromoButton";
 import { PromoDialog } from "@/components/promos/PromoDialog";
 import { AMBER, GREEN, RED_SOFT, TEXT_HI, TEXT_MD, tint } from "@/components/promos/promoTokens";
+import { MissingPiecesNote } from "./BundleAvailability";
 import { BundleComponentPicker, type ComponentsUpdater } from "./BundleComponentPicker";
 import { BundleDatosFields } from "./BundleDatosFields";
 import { BundleReviewStep } from "./BundleReviewStep";
 import { BundleStepHeader } from "./BundleStepHeader";
-import { bundlesLabel } from "./bundleTokens";
 
 type Step = 1 | 2 | 3;
 type Phase = "form" | "saving" | "result";
@@ -39,7 +39,7 @@ interface BundleWizardProps {
 const stepsFor = (kind: BundleKind) => [
   { step: 1 as Step, title: kind === "manga" ? "¿Qué tomos lleva?" : "¿Qué productos lleva?" },
   { step: 2 as Step, title: "¿Cómo se llama y cuánto cuesta?" },
-  { step: 3 as Step, title: "¿Cuántos armar?" },
+  { step: 3 as Step, title: "Revisa y crea" },
 ] as const;
 
 /** Borrador aparte por tipo: un paquete de tomos a medias no se mezcla con uno de productos. */
@@ -47,9 +47,10 @@ const draftBaseFor = (kind: BundleKind): string => (kind === "manga" ? "tadaima-
 const PREVIEW_DEBOUNCE_MS = 400;
 
 /**
- * Asistente "Nuevo paquete" en 3 pasos: primero los productos (con "puedes
- * armar N" en vivo), luego nombre/precio/foto/códigos, y al final revisar y,
- * si se quiere, armar de una vez. El borrador sobrevive a cerrar la ventana.
+ * Asistente "Nuevo paquete" en 3 pasos: primero los productos (con "se pueden
+ * vender N" en vivo), luego nombre/precio/foto/códigos, y al final revisar y
+ * crear. No se arma nada (2026-12-09): al venderlo en Caja salen sus piezas.
+ * El borrador sobrevive a cerrar la ventana.
  */
 export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onClose, onPrintLabel, kind = "product" }: BundleWizardProps) {
   const { user } = useAuth();
@@ -65,17 +66,15 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
   const [step, setStep] = useState<Step>(1);
   const [phase, setPhase] = useState<Phase>("form");
   const [savingStatus, setSavingStatus] = useState("Creando el paquete…");
-  const [draft, setDraft] = useState<BundleDraft>(() => {
-    const restored = savedDraft && !isEmptyBundleDraft(savedDraft) ? { ...emptyDraft(), ...savedDraft } : emptyDraft();
-    return { ...restored, buildStoreId: restored.buildStoreId ?? defaultStoreId ?? viewer.storeId };
-  });
+  const [draft, setDraft] = useState<BundleDraft>(() => (
+    savedDraft && !isEmptyBundleDraft(savedDraft) ? { ...emptyDraft(), ...savedDraft } : emptyDraft()
+  ));
   const [restored] = useState(() => Boolean(savedDraft && !isEmptyBundleDraft(savedDraft)));
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
   const [created, setCreated] = useState<Bundle | null>(null);
-  const [assembled, setAssembled] = useState<{ qty: number; storeName: string } | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   // "Empezar de cero" remonta el selector (limpia su buscador y su aviso).
   const [pickerKey, setPickerKey] = useState(0);
@@ -98,7 +97,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
     setPhotoUrl(file ? URL.createObjectURL(file) : null);
   };
 
-  // Vista previa: cuántos se pueden armar por tienda con lo elegido.
+  // Vista previa: cuántos se pueden vender por tienda con lo elegido.
   const storeId = viewer.isAdmin ? defaultStoreId : viewer.storeId;
   const storeName = viewer.isAdmin ? (stores.find(s => s.id === storeId)?.name ?? null) : viewer.storeName;
   const lines = useMemo(() => draftLines({ components: draft.components }), [draft.components]);
@@ -108,8 +107,9 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
   const availability = preview.data?.availability ?? [];
   const clientMax = useMemo(() => {
     if (storeId == null || draft.components.length === 0) return null;
-    const stock = new Map(draft.components.map(c => [c.productId, (c.stockExh ?? 0) + (c.stockBod ?? 0)]));
-    return maxBuildable(mathLines, stock);
+    // Solo Exhibición: es lo que Caja vende.
+    const stock = new Map(draft.components.map(c => [c.productId, c.stockExh ?? 0]));
+    return maxSellable(mathLines, stock);
   }, [draft.components, mathLines, storeId]);
   const localSum = priceSum(mathLines, new Map(draft.components.map(c => [c.productId, c.unitPrice])));
   // Con keepPreviousData el preview puede ir 400 ms atrás: mientras sea placeholder manda la suma local.
@@ -132,24 +132,15 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
     }));
     setStep(2);
   };
-  // Tienda por default para "armar ahora": la elegida en la página; si el admin
-  // ve todas, la primera donde sí alcanza (o la primera de la lista).
-  const defaultBuildStore = storeId ?? viewer.storeId
-    ?? availability.find(r => r.max_buildable > 0)?.store_id ?? availability[0]?.store_id ?? null;
   const goToReview = () => {
     const problem = validateDatos(draft);
     if (problem) { setError(problem); return; }
-    setDraft(current => ({ ...current, buildStoreId: current.buildStoreId ?? defaultBuildStore }));
     setStep(3);
   };
 
-  const maxForBuildStore = draft.buildStoreId != null
-    ? (availability.find(r => r.store_id === draft.buildStoreId)?.max_buildable ?? clientMax)
-    : null;
-
   const create = async () => {
     if (creating.current) return;
-    const problem = validateComponentes(draft) ?? validateDatos(draft) ?? validateArmado(draft, maxForBuildStore);
+    const problem = validateComponentes(draft) ?? validateDatos(draft);
     if (problem) { setError(problem); return; }
     creating.current = true;
     setPhase("saving");
@@ -162,7 +153,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
       const errors = typeof err === "object" && err !== null ? (err as { errors?: Record<string, unknown> }).errors : undefined;
       if (errors?.sku) { setError("Ese SKU ya existe. Cambia la clave en el paso 2."); setStep(2); }
       else if (errors?.barcode) { setError("Ese código de barras ya existía; se generó otro. Vuelve a intentar."); setDraft(c => ({ ...c, barcode: generateEan13() })); setStep(2); }
-      else setError(assembleErrorText(err, "No se pudo crear el paquete. Intenta de nuevo."));
+      else setError(bundleErrorText(err, "No se pudo crear el paquete. Intenta de nuevo."));
       setPhase("form");
       creating.current = false;
       return;
@@ -175,38 +166,26 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
       setSavingStatus("Subiendo la foto…");
       try { await uploadProductImage(bundle.id, photo); } catch { notes.push("La foto no se pudo subir. Agrégala desde Editar."); }
     }
-    if (draft.buildNow && draft.buildStoreId != null) {
-      const qty = buildQty;
-      const name = availability.find(r => r.store_id === draft.buildStoreId)?.store_name ?? storeName ?? "la tienda";
-      setSavingStatus(`Armando ${qty} en ${name}…`);
-      try {
-        const res = await assembleBundle(bundle.id, { store_id: draft.buildStoreId, quantity: qty });
-        bundle = res.bundle;
-        setAssembled({ qty, storeName: name });
-      } catch (err: unknown) {
-        notes.push(`El paquete se creó pero no se armó: ${assembleErrorText(err, "inténtalo desde la lista")}.`);
-      }
-    }
     invalidate();
     setWarnings(notes);
     setCreated(bundle);
     setPhase("result");
   };
 
+  const createdRow = created && storeId != null ? created.availability.find(r => r.store_id === storeId) ?? null : null;
   const next = () => { if (step === 1) goToDatos(); else if (step === 2) goToReview(); else void create(); };
   const back = () => { setError(null); setStep(current => (current === 3 ? 2 : 1)); };
   const dirty = step > 1 || draft.components.length > 0 || draft.nameTouched;
   const requestClose = () => { if (phase === "form" && dirty) setConfirmExit(true); else onClose(); };
   const startOver = () => {
     clearDraft();
-    setDraft({ ...emptyDraft(), buildStoreId: defaultStoreId ?? viewer.storeId });
+    setDraft(emptyDraft());
     onPhoto(null);
     setStep(1);
     setError(null);
     setPickerKey(current => current + 1);
   };
 
-  const buildQty = Math.max(1, Math.min(Number.parseInt(draft.buildQty, 10) || 1, maxForBuildStore ?? Number.POSITIVE_INFINITY));
   const footer = phase === "saving" ? null : phase === "result" ? (
     <>
       {created && (
@@ -233,7 +212,7 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
         </button>
       )}
       <PromoButton variant="primary" onClick={next} data-testid={step === 3 ? "wizard-create" : "wizard-next"}>
-        {step === 3 ? (draft.buildNow ? `Crear y armar ${buildQty}` : "Crear paquete") : "Siguiente"}
+        {step === 3 ? "Crear paquete" : "Siguiente"}
         {step !== 3 && <ArrowRight size={16} aria-hidden />}
       </PromoButton>
     </>
@@ -249,14 +228,14 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
         <div className="space-y-4" data-testid="wizard-result">
           <p className="text-[19px] font-black" style={{ color: GREEN }}>{kind === "manga" ? "Paquete de tomos creado" : "Paquete creado"}: {created.name}</p>
           <p className="text-[15px] font-semibold tabular-nums" style={{ color: TEXT_MD }}>SKU <b style={{ color: TEXT_HI }}>{created.sku}</b> · Código <b style={{ color: TEXT_HI }}>{created.barcode ?? "—"}</b></p>
-          {assembled ? (
-            <p className="rounded-2xl p-4 text-[15px] font-bold" style={{ ...tint(GREEN), color: TEXT_HI }}>
-              Se armaron {bundlesLabel(assembled.qty)} en {assembled.storeName}. Ya se puede escanear y cobrar en Caja.
-            </p>
-          ) : (
-            <p className="rounded-2xl p-4 text-[15px] font-semibold" style={{ ...tint(AMBER), color: TEXT_HI }}>
-              Todavía no hay paquetes armados: en Caja aparecerá sin stock hasta que lo armes con el botón "Armar".
-            </p>
+          <p className="rounded-2xl p-4 text-[15px] font-bold" style={{ ...tint(GREEN), color: TEXT_HI }}>
+            Ya se puede escanear y cobrar en Caja. Al venderlo salen sus piezas de Exhibición: no hay que armarlo.
+          </p>
+          {createdRow && createdRow.sellable <= 0 && (
+            <div className="rounded-2xl p-4" style={{ ...tint(AMBER), color: TEXT_HI }}>
+              <p className="text-[15px] font-semibold">Hoy en {createdRow.store_name} no alcanza para vender uno:</p>
+              <MissingPiecesNote row={createdRow} />
+            </div>
           )}
           {warnings.map(w => (
             <p key={w} className="rounded-2xl p-3 text-[14px] font-semibold" style={{ ...tint(AMBER), color: TEXT_HI }}>{w}</p>
@@ -295,8 +274,6 @@ export function BundleWizard({ defaultStoreId, stores, viewer, existingSkus, onC
               previewError={preview.isError}
               clientMax={clientMax}
               viewer={viewer}
-              stores={stores}
-              onChange={patch}
             />
           )}
           {step === 3 && missingCost.length > 0 && (

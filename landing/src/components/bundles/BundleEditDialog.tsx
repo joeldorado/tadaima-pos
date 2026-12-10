@@ -8,14 +8,13 @@ import {
 import { useBundleCache, type BundleViewer } from "@/hooks/queries/useBundles";
 import { generateEan13 } from "@/lib/barcode";
 import {
-  MAX_DESCRIPTION, MAX_NAME, assembleErrorText, draftFromBundle, draftToInput, parseMoney, validateDatos, type BundleDraft } from "@/lib/bundleDraft";
+  MAX_DESCRIPTION, MAX_NAME, bundleErrorText, draftFromBundle, draftToInput, parseMoney, validateDatos, type BundleDraft } from "@/lib/bundleDraft";
 import { savingsPct } from "@/lib/bundleMath";
 import { PromoButton } from "@/components/promos/PromoButton";
 import { PromoDialog } from "@/components/promos/PromoDialog";
 import { ProductThumb } from "@/components/promos/ProductPickerRows";
-import { AMBER, CARD_BORDER, GREEN, RED_SOFT, TEXT_HI, TEXT_MD, fmtMoney, inputStyle, tint } from "@/components/promos/promoTokens";
+import { AMBER, CARD_BORDER, GREEN, RED_SOFT, TEXT_HI, TEXT_MD, fmtMoney, inputStyle } from "@/components/promos/promoTokens";
 import { BundlePriceFields } from "./BundlePriceFields";
-import { bundlesLabel } from "./bundleTokens";
 
 interface BundleEditDialogProps {
   bundle: Bundle;
@@ -63,7 +62,7 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
  * Editar nombre, descripción, precios, SKU, código de barras y foto de un
  * paquete. La composición (qué lleva) se muestra solo de lectura en v1.
  */
-export function BundleEditDialog({ bundle, viewer, onClose, onSaved }: BundleEditDialogProps) {
+export function BundleEditDialog({ bundle, onClose, onSaved }: BundleEditDialogProps) {
   const { applyFresh, invalidate } = useBundleCache();
   const [draft, setDraft] = useState<BundleDraft>(() => draftFromBundle(bundle));
   const [barcodeChanged, setBarcodeChanged] = useState(false);
@@ -138,7 +137,7 @@ export function BundleEditDialog({ bundle, viewer, onClose, onSaved }: BundleEdi
         fresh = await updateBundle(bundle.id, toUpdateInput(draft));
       } catch (err) {
         const skuMessage = skuErrorOf(err);
-        const text = assembleErrorText(err, "No se pudieron guardar los cambios.");
+        const text = bundleErrorText(err, "No se pudieron guardar los cambios.");
         setSkuError(skuMessage);
         setError(skuMessage === text ? null : text);
         return;
@@ -270,16 +269,9 @@ export function BundleEditDialog({ bundle, viewer, onClose, onSaved }: BundleEdi
               </li>
             ))}
           </ul>
-          {bundle.composition_locked ? (
-            <p className="mt-3 rounded-xl px-4 py-3 text-[14px] font-bold" style={tint(AMBER)}>
-              Hay {bundlesLabel(bundle.stock_total)} armados{!viewer.isAdmin && viewer.storeName ? ` en ${viewer.storeName}` : ""}.
-              Los productos del paquete no se cambian: para otra combinación crea un paquete nuevo. Si este ya no va, desármalo (las piezas regresan al inventario) y desactívalo.
-            </p>
-          ) : (
-            <p className="mt-3 text-[14px] font-semibold" style={{ color: TEXT_MD }}>
-              Los productos del paquete no se cambian: para otra combinación crea un paquete nuevo y desactiva o borra este.
-            </p>
-          )}
+          <p className="mt-3 text-[14px] font-semibold" style={{ color: TEXT_MD }}>
+            Los productos del paquete no se cambian: para otra combinación crea un paquete nuevo y desactiva o borra este.
+          </p>
         </section>
 
         {error && (

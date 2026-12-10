@@ -122,46 +122,34 @@ class BundleCreateTest extends TestCase
         ])->assertStatus(422)->assertJsonPath('errors.prices.0', 'Escribe el precio normal del paquete.');
     }
 
-    public function test_update_datos_siempre_y_componentes_solo_sin_stock(): void
+    /** Paquetes virtuales (2026-12-09): sin stock propio, la composición se edita siempre. */
+    public function test_update_datos_y_componentes_siempre(): void
     {
         $bundle = $this->createBundle([['product_id' => $this->a->id, 'quantity' => 2], ['product_id' => $this->b->id, 'quantity' => 1]]);
         $this->stock($this->a, $this->exhA, 10);
         $this->stock($this->b, $this->exhA, 10);
-        $this->assemble($bundle, $this->storeA, 1)->assertOk();
 
-        // Nombre y precios se editan aunque haya armados.
         $this->actingAs($this->gerenteA)->putJson("/api/v1/bundles/{$bundle->id}", [
             'name' => 'Dúo Saiyajin', 'prices' => ['price_1' => 280, 'price_2' => 250],
         ])->assertOk()->assertJsonPath('data.name', 'Dúo Saiyajin')->assertJsonPath('data.prices.price_2', 250)
-            ->assertJsonPath('data.composition_locked', true);
+            ->assertJsonPath('data.composition_locked', false);
 
-        // Componentes bloqueados con stock.
-        $this->actingAs($this->admin)->putJson("/api/v1/bundles/{$bundle->id}", [
-            'components' => [['product_id' => $this->a->id, 'quantity' => 1], ['product_id' => $this->b->id, 'quantity' => 1]],
-        ])->assertStatus(422)->assertJsonFragment(['error' => 'No puedes cambiar los componentes mientras haya paquetes armados (stock: 1). Desarma primero.']);
-
-        $this->disassemble($bundle, $this->storeA, 1)->assertOk();
         $this->actingAs($this->admin)->putJson("/api/v1/bundles/{$bundle->id}", [
             'components' => [['product_id' => $this->a->id, 'quantity' => 1], ['product_id' => $this->b->id, 'quantity' => 3]],
         ])->assertOk()->assertJsonPath('data.components.1.quantity', 3)->assertJsonPath('data.cost', 250); // 70 + 3×60
     }
 
-    public function test_delete_bloqueado_con_stock_y_ok_sin_stock(): void
+    public function test_delete_sin_desarmar_y_las_piezas_no_se_tocan(): void
     {
         $bundle = $this->createBundle([['product_id' => $this->a->id, 'quantity' => 1], ['product_id' => $this->b->id, 'quantity' => 1]]);
         $this->stock($this->a, $this->exhA, 5);
         $this->stock($this->b, $this->exhA, 5);
-        $this->assemble($bundle, $this->storeA, 2)->assertOk();
 
-        $this->actingAs($this->admin)->deleteJson("/api/v1/bundles/{$bundle->id}")
-            ->assertStatus(422)->assertJsonFragment(['error' => 'No se puede eliminar: hay 2 paquete(s) armados. Desármalos primero.']);
-
-        $this->disassemble($bundle, $this->storeA, 2)->assertOk();
         $this->actingAs($this->admin)->deleteJson("/api/v1/bundles/{$bundle->id}")->assertOk();
         $this->assertDatabaseMissing('products', ['id' => $bundle->id]);
         $this->assertSame(0, ProductBundleItem::where('bundle_product_id', $bundle->id)->count());
-        // Las piezas regresaron antes de borrar.
         $this->assertSame(5.0, $this->qty($this->a, $this->exhA));
+        $this->assertSame(5.0, $this->qty($this->b, $this->exhA));
     }
 
     public function test_un_componente_no_se_puede_eliminar(): void

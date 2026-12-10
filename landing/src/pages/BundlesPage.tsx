@@ -7,22 +7,19 @@ import { useActiveStore } from "@/contexts/StoreContext";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useBundleCache, useBundleViewer, useBundlesQuery } from "@/hooks/queries/useBundles";
 import { useStoresQuery } from "@/hooks/queries/useStores";
-import { assembleErrorText } from "@/lib/bundleDraft";
+import { bundleErrorText } from "@/lib/bundleDraft";
 import { availabilityFor } from "@/lib/bundleMath";
 import { filterProductsByText, findScannedProduct } from "@/lib/promoProductPicker";
 import { looksLikeProductCode } from "@/lib/scanGuards";
 import { ConfirmDialog } from "@/components/promos/ConfirmDialog";
 import { PromoButton } from "@/components/promos/PromoButton";
-import { PromoDialog } from "@/components/promos/PromoDialog";
 import { AMBER, TEXT_HI, TEXT_MD, tint } from "@/components/promos/promoTokens";
-import { AssembleDialog } from "@/components/bundles/AssembleDialog";
 import { BundleDetailDialog } from "@/components/bundles/BundleDetailDialog";
 import { BundleEditDialog } from "@/components/bundles/BundleEditDialog";
 import { BundleKindTabs } from "@/components/bundles/BundleKindTabs";
 import { BundleLabelModal } from "@/components/bundles/BundleLabelModal";
 import { BundleList, type BundlesView } from "@/components/bundles/BundleList";
 import { BundleWizard } from "@/components/bundles/BundleWizard";
-import { DisassembleDialog } from "@/components/bundles/DisassembleDialog";
 import { StorePill, StoreSelect } from "@/components/bundles/StoreSelect";
 import { BUNDLE_COLOR, MODULE_LABEL } from "@/components/bundles/bundleTokens";
 
@@ -42,8 +39,6 @@ function readStoredView(): BundlesView {
 
 type Dialog =
   | { kind: "wizard" }
-  | { kind: "assemble"; bundle: Bundle }
-  | { kind: "disassemble"; bundle: Bundle }
   | { kind: "detail"; bundleId: number }
   | { kind: "edit"; bundle: Bundle }
   | { kind: "label"; bundle: Bundle }
@@ -60,8 +55,9 @@ function LoadError({ message, retrying, onRetry }: { message: string; retrying: 
 }
 
 /**
- * Paquetes (2026-10-07): combos de 2+ productos con su propio stock por tienda.
- * El admin elige tienda (o ve todas); gerente/cajero trabajan con la suya.
+ * Paquetes (2026-10-07): combos de 2+ productos con precio y código propios.
+ * Desde 2026-12-09 no tienen stock propio: se venden de sus piezas en
+ * Exhibición. El admin elige tienda (o ve todas); gerente/cajero ven la suya.
  * Desde 2026-11-30 hay dos pestañas: paquetes de productos (PAQ-) y de tomos
  * (PAQT-), que no se revuelven.
  */
@@ -107,8 +103,8 @@ export function BundlesPage() {
     const filtered = filterProductsByText(bundles, query);
     return [...filtered].sort((a, b) => {
       if (a.active !== b.active) return a.active ? -1 : 1;
-      const ma = availabilityFor(a, storeId)?.max_buildable ?? 0;
-      const mb = availabilityFor(b, storeId)?.max_buildable ?? 0;
+      const ma = availabilityFor(a, storeId)?.sellable ?? 0;
+      const mb = availabilityFor(b, storeId)?.sellable ?? 0;
       if (ma !== mb) return mb - ma;
       return a.name.localeCompare(b.name, "es");
     });
@@ -129,7 +125,7 @@ export function BundlesPage() {
       invalidate();
       toast.success(bundle.active ? "Paquete desactivado: ya no sale en Caja." : "Paquete activado.");
     } catch (err: unknown) {
-      toast.error(assembleErrorText(err, "No se pudo cambiar el estado del paquete."));
+      toast.error(bundleErrorText(err, "No se pudo cambiar el estado del paquete."));
     } finally {
       setTogglingId(null);
     }
@@ -143,14 +139,13 @@ export function BundlesPage() {
       toast.success("Paquete borrado.");
       setDialog(null);
     } catch (err: unknown) {
-      toast.error(assembleErrorText(err, "No se pudo borrar el paquete."));
+      toast.error(bundleErrorText(err, "No se pudo borrar el paquete."));
     } finally {
       setDeleting(false);
     }
   };
 
   const openDetail = (bundle: Bundle) => setDialog({ kind: "detail", bundleId: bundle.id });
-  const canOperate = viewer.isAdmin || viewer.storeId != null;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
@@ -163,8 +158,8 @@ export function BundlesPage() {
             <h1 className="text-[26px] font-black leading-tight" style={{ color: TEXT_HI }}>{MODULE_LABEL}</h1>
             <p className="text-[15px] font-semibold" style={{ color: TEXT_MD }}>
               {isTomos
-                ? "Junta varios tomos en un paquete con su propio precio y código (PAQT-). Se vende en Caja y sale en Manga Nacional de los reportes."
-                : "Junta varios productos en un paquete con su propio precio y código. Se vende en Caja como cualquier producto."}
+                ? "Junta varios tomos en un paquete con su propio precio y código (PAQT-). Al venderlo en Caja salen sus tomos; en reportes va en Manga Nacional."
+                : "Junta varios productos en un paquete con su propio precio y código. Al venderlo en Caja salen sus piezas: no hay que armarlo."}
             </p>
           </div>
         </div>
@@ -195,11 +190,6 @@ export function BundlesPage() {
 
       <BundleKindTabs value={kind} onChange={changeKind} />
 
-      {!canOperate && (
-        <p className="mb-4 rounded-2xl px-4 py-3 text-[15px] font-bold" style={{ ...tint(AMBER), color: TEXT_HI }}>
-          Tu usuario no tiene tienda asignada. Pide al admin que te asigne una para armar paquetes.
-        </p>
-      )}
       {scanMiss && (
         <p className="mb-3 text-[14px] font-bold" style={{ color: AMBER }} aria-live="polite">{scanMiss}</p>
       )}
@@ -221,8 +211,6 @@ export function BundlesPage() {
           onNew={() => setDialog({ kind: "wizard" })}
           view={view}
           onViewChange={changeView}
-          onAssemble={bundle => setDialog({ kind: "assemble", bundle })}
-          onDisassemble={bundle => setDialog({ kind: "disassemble", bundle })}
           onLabel={bundle => setDialog({ kind: "label", bundle })}
           onDetail={openDetail}
           onEdit={bundle => setDialog({ kind: "edit", bundle })}
@@ -243,26 +231,6 @@ export function BundlesPage() {
           onPrintLabel={bundle => setDialog({ kind: "label", bundle })}
         />
       )}
-      {dialog?.kind === "assemble" && (
-        <AssembleDialog
-          bundle={dialog.bundle}
-          stores={stores}
-          viewer={viewer}
-          defaultStoreId={storeId}
-          onClose={() => setDialog(null)}
-          onDone={() => setDialog(null)}
-        />
-      )}
-      {dialog?.kind === "disassemble" && (
-        <DisassembleDialog
-          bundle={dialog.bundle}
-          stores={stores}
-          viewer={viewer}
-          defaultStoreId={storeId}
-          onClose={() => setDialog(null)}
-          onDone={() => setDialog(null)}
-        />
-      )}
       {dialog?.kind === "detail" && (
         <BundleDetailDialog
           bundleId={dialog.bundleId}
@@ -271,8 +239,6 @@ export function BundlesPage() {
           onClose={() => setDialog(null)}
           onEdit={bundle => setDialog({ kind: "edit", bundle })}
           onLabel={bundle => setDialog({ kind: "label", bundle })}
-          onAssemble={bundle => setDialog({ kind: "assemble", bundle })}
-          onDisassemble={bundle => setDialog({ kind: "disassemble", bundle })}
         />
       )}
       {dialog?.kind === "edit" && (
@@ -283,34 +249,6 @@ export function BundlesPage() {
       )}
       {dialog?.kind === "delete" && (() => {
         const { bundle } = dialog;
-        const stock = bundle.stock_total;
-        const where = bundle.availability.filter(row => row.stock_exhibicion > 0).map(row => `${row.store_name}: ${row.stock_exhibicion.toLocaleString("es-MX")}`).join(" · ");
-        // Con armados no se puede borrar: se explica y se ofrece ir a desarmar (nada de un botón que no hace nada).
-        if (stock > 0) {
-          return (
-            <PromoDialog
-              title="Primero hay que desarmarlo"
-              size="sm"
-              onClose={() => setDialog(null)}
-              testId="bundle-delete-dialog"
-              footer={(
-                <>
-                  <PromoButton onClick={() => setDialog(null)}>Entendido</PromoButton>
-                  {(viewer.isAdmin || viewer.storeId != null) && (
-                    <PromoButton variant="primary" onClick={() => setDialog({ kind: "disassemble", bundle })} data-testid="bundle-delete-go-disassemble">
-                      Ir a desarmar
-                    </PromoButton>
-                  )}
-                </>
-              )}
-            >
-              <p className="text-[15px] font-semibold leading-relaxed" style={{ color: TEXT_MD }}>
-                <b style={{ color: TEXT_HI }}>{bundle.name}</b> tiene <b style={{ color: TEXT_HI }}>{stock.toLocaleString("es-MX")} paquetes armados</b>{where ? ` (${where})` : ""}.
-                Al desarmarlos las piezas regresan al inventario y entonces sí se puede borrar.
-              </p>
-            </PromoDialog>
-          );
-        }
         return (
           <ConfirmDialog
             title="¿Borrar este paquete?"
@@ -322,7 +260,7 @@ export function BundlesPage() {
             testId="bundle-delete-dialog"
             confirmTestId="bundle-delete-confirm"
           >
-            <b>{bundle.name}</b> ({bundle.sku}) desaparece de la lista y de Caja. Los tickets ya cobrados no cambian. Esta acción no se puede deshacer.
+            <b>{bundle.name}</b> ({bundle.sku}) desaparece de la lista y de Caja. Sus piezas no se tocan y los tickets ya cobrados no cambian. Esta acción no se puede deshacer.
           </ConfirmDialog>
         );
       })()}

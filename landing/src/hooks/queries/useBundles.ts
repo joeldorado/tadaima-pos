@@ -61,7 +61,7 @@ export function useBundlesQuery(params: { storeId: number | null; kind?: BundleK
   })
 }
 
-/** Detalle + historial de armados. Apagado mientras no haya paquete elegido. */
+/** Detalle + armados viejos. Apagado mientras no haya paquete elegido. */
 export function useBundleQuery(id: number | null, storeId?: number | null) {
   return useQuery({
     queryKey: queryKeys.bundles.detail(id ?? 0, storeId ?? null),
@@ -72,7 +72,7 @@ export function useBundleQuery(id: number | null, storeId?: number | null) {
 }
 
 /**
- * Vista previa del asistente: cuántos se podrían armar por tienda con esa
+ * Vista previa del asistente: cuántos se podrían vender por tienda con esa
  * lista. La key es la firma de componentes + tienda, así cambiar una cantidad
  * pide de nuevo y volver atrás reutiliza lo cacheado.
  */
@@ -95,9 +95,9 @@ export function useBundlePreviewQuery(
 }
 
 /**
- * Refresco tras mutar paquetes. Armar/desarmar mueve piezas de Exhibición y
- * Bodega, así que también se invalidan productos, inventario y tomos — Caja y
- * Productos leen el stock de ahí. Llamar UNA vez por operación.
+ * Refresco tras guardar, activar o borrar un paquete. Caja lee el paquete de
+ * la lista de productos, así que también se invalidan productos, inventario y
+ * tomos. Llamar UNA vez por operación.
  */
 export function useBundleCache() {
   const queryClient = useQueryClient()
