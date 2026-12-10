@@ -30,16 +30,6 @@ class BundleStoreScopeTest extends TestCase
         }
     }
 
-    public function test_gerente_y_cajero_arman_solo_en_su_tienda(): void
-    {
-        foreach ([$this->gerenteA, $this->cajeroA] as $user) {
-            $this->assemble($this->bundle, $this->storeB, 1, [], $user)->assertStatus(403);
-            $this->assemble($this->bundle, $this->storeA, 1, [], $user)->assertOk();
-            $this->disassemble($this->bundle, $this->storeB, 1, [], $user)->assertStatus(403);
-            $this->disassemble($this->bundle, $this->storeA, 1, [], $user)->assertOk();
-        }
-    }
-
     public function test_lectura_scoped_a_su_tienda(): void
     {
         $this->actingAs($this->gerenteA)->getJson("/api/v1/bundles?store_id={$this->storeB->id}")->assertStatus(403);
@@ -60,20 +50,19 @@ class BundleStoreScopeTest extends TestCase
         ])->assertStatus(403);
     }
 
-    public function test_usuario_sin_tienda_no_arma_y_ve_disponibilidad_vacia(): void
+    public function test_usuario_sin_tienda_ve_disponibilidad_vacia(): void
     {
         $sinTienda = $this->makeUser('sin.tienda@test.com', 'cajero', null);
-        $this->assemble($this->bundle, $this->storeA, 1, [], $sinTienda)->assertStatus(403);
         $this->actingAs($sinTienda)->getJson('/api/v1/bundles')->assertOk()->assertJsonCount(0, 'data.data.0.availability');
     }
 
     public function test_admin_ve_todas_las_tiendas(): void
     {
-        $this->actingAs($this->admin)->getJson('/api/v1/bundles')->assertOk()->assertJsonCount(2, 'data.data.0.availability');
-        $this->assemble($this->bundle, $this->storeB, 1)->assertOk();
+        $this->actingAs($this->admin)->getJson('/api/v1/bundles')->assertOk()->assertJsonCount(2, 'data.data.0.availability')
+            ->assertJsonPath('data.data.0.stock_total', 10); // 5 en Macro + 5 en Centro
     }
 
-    public function test_cajero_no_edita_paquetes_pero_si_crea_y_arma(): void
+    public function test_cajero_no_edita_paquetes_pero_si_crea(): void
     {
         // Editar = política de productos (admin/gerente): precio/activo son globales a todas las tiendas.
         $this->actingAs($this->cajeroA)->putJson("/api/v1/bundles/{$this->bundle->id}", ['name' => 'Otro'])->assertStatus(403);
@@ -101,8 +90,6 @@ class BundleStoreScopeTest extends TestCase
 
     public function test_costo_oculto_sin_permiso(): void
     {
-        $this->assemble($this->bundle, $this->storeA, 1)->assertOk();
-
         $res = $this->actingAs($this->cajeroA)->getJson("/api/v1/bundles/{$this->bundle->id}");
         $res->assertOk()
             ->assertJsonMissingPath('data.cost')

@@ -173,6 +173,11 @@ export interface ProductLight {
   product_type?: ProductType
   /** Solo en paquetes: de productos o de tomos (2026-11-30). */
   bundle_kind?: BundleKind
+  /**
+   * Solo en paquetes y con ?store_id (2026-12-09): sus piezas con el stock en
+   * Exhibición de esa tienda. `stock_total` del paquete = lo que alcanzan.
+   */
+  bundle_components?: BundleStockComponent[]
   /** Número de tomo (solo mangas) — distingue tomos de la misma serie en Caja. */
   volume_number?: number | null
   /**
@@ -183,6 +188,16 @@ export interface ProductLight {
   /** Promos NxM vigentes (Descuentos v2 Fase 3) — el backend ya las embebe.
    *  Con ?store_id el embed viene FILTRADO a esa tienda (o globales). */
   active_promotions?: { id: number; name: string; type?: 'nxm' | 'qty_discount' | 'special_price'; buy_n: number | null; pay_m: number | null; min_qty?: number | null; discount_per_unit?: number | null; price_mode?: 'fixed' | 'percent' | null; special_value?: number | null; allow_cash?: boolean; allow_card?: boolean; priority: number; store_id?: number | null }[]
+}
+
+/** Una pieza de un paquete con su stock en Exhibición (Caja, paquetes virtuales). */
+export interface BundleStockComponent {
+  product_id: number
+  name: string
+  /** Piezas por paquete. */
+  quantity: number
+  /** Stock de la pieza en Exhibición de la tienda pedida. */
+  stock: number
 }
 
 /**
@@ -375,7 +390,7 @@ export interface ProductDeletePreview {
   force_warnings: string[]
   /** No vacío = "Solo el producto" no se puede (apartados, paquete). */
   blockers: string[]
-  /** No vacío = tampoco "Borrar TODO" (componente de paquete / paquete armado). */
+  /** No vacío = tampoco "Borrar TODO" (componente de paquete). */
   force_blockers: string[]
 }
 
@@ -396,7 +411,7 @@ export function deleteRequestConfig(opts?: DeleteProductOptions): { data: { expe
 
 /**
  * DELETE /products/{id} — "Solo el producto": sus ventas quedan en historial.
- * 422 si tiene apartados, es componente de un paquete, es un paquete armado o
+ * 422 si tiene apartados, es componente de un paquete o
  * si `expected` ya no coincide (cambió el stock mientras se revisaba).
  */
 export async function deleteProduct(id: number, opts?: DeleteProductOptions): Promise<void> {

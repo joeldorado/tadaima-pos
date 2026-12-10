@@ -105,6 +105,32 @@ export function applyStockEvents(
   return { inCajaList, patched };
 }
 
+interface BundlePieceStock {
+  product_id: number;
+  quantity: number;
+  stock: number;
+}
+
+/**
+ * Paquetes virtuales (2026-12-09): el paquete no recibe avisos propios (no tiene
+ * fila de inventario). Si llega el de una de sus piezas, se pone al día la pieza
+ * y el paquete queda en lo que alcanzan sus piezas: min(floor(stock / piezas)).
+ */
+function refreshBundle(obj: Record<string, unknown>, latest: ReadonlyMap<number, StockEvent>): Record<string, unknown> {
+  if (obj.product_type !== "bundle" || !Array.isArray(obj.bundle_components)) return obj;
+  const pieces = obj.bundle_components as BundlePieceStock[];
+  if (!pieces.some(piece => latest.has(piece.product_id))) return obj;
+  const nextPieces = pieces.map(piece => {
+    const event = latest.get(piece.product_id);
+    return event && event.exhibicion !== piece.stock ? { ...piece, stock: event.exhibicion } : piece;
+  });
+  if (nextPieces.every((piece, i) => piece === pieces[i])) return obj;
+  const sellable = nextPieces.length === 0 ? 0 : Math.min(
+    ...nextPieces.map(piece => (piece.quantity > 0 ? Math.max(Math.floor(piece.stock / piece.quantity), 0) : 0)),
+  );
+  return { ...obj, bundle_components: nextPieces, ...(typeof obj.stock_total === "number" ? { stock_total: sellable } : {}) };
+}
+
 /** Contenedores que vale la pena recorrer dentro de los caches de productos. */
 const WALK_KEYS = ["data", "pages", "items"] as const;
 
@@ -132,6 +158,9 @@ function assignDeep(value: unknown, latest: ReadonlyMap<number, StockEvent>, fou
       if (typeof obj.stock_bodega === "number") result.stock_bodega = event.bodega;
     }
   }
+
+  const bundle = refreshBundle(result, latest);
+  if (bundle !== result) result = bundle;
 
   for (const walkKey of WALK_KEYS) {
     const child = obj[walkKey];

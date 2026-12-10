@@ -161,7 +161,8 @@ class ProductDeletePreviewTest extends TestCase
         $this->assertSame($bundle->id, $data['bundles']['component_of'][0]['id']);
     }
 
-    public function test_paquete_armado_bloquea(): void
+    /** Paquetes virtuales (2026-12-09): un paquete no tiene stock armado y no bloquea por eso. */
+    public function test_paquete_no_bloquea_por_stock(): void
     {
         $comp1 = $this->makeProduct('Comp 1');
         $comp2 = $this->makeProduct('Comp 2');
@@ -171,12 +172,11 @@ class ProductDeletePreviewTest extends TestCase
             ['product_id' => $comp1->id, 'quantity' => 1],
             ['product_id' => $comp2->id, 'quantity' => 1],
         ]);
-        $this->assemble($bundle, $this->storeA, 1)->assertOk();
 
         $data = $this->preview($bundle)->assertOk()->json('data');
 
-        $this->assertSame(1.0, (float) $data['bundles']['assembled_stock']);
-        $this->assertContains('No se puede eliminar: el paquete tiene inventario (armados o un ajuste negativo). Desármalo o corrígelo desde Paquetes.', $data['force_blockers']);
+        $this->assertSame(0.0, (float) $data['bundles']['assembled_stock']);
+        $this->assertSame([], $data['force_blockers']);
     }
 
     public function test_traslado_pendiente_avisa_y_el_completado_no(): void

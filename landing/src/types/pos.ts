@@ -1,3 +1,4 @@
+import type { BundlePiece } from "@/lib/bundleCartStock";
 /**
  * Modelo de producto que consume la Caja.
  *
@@ -48,6 +49,8 @@ export interface Product {
   product_type?: string;
   /** Solo paquetes (2026-11-30): 'manga' = paquete de tomos (insignia «Paquete de tomos»). */
   bundle_kind?: "product" | "manga" | null;
+  /** Solo paquetes con tienda (2026-12-09): sus piezas con stock en Exhibición. El paquete se vende de ellas. */
+  bundle_components?: BundlePiece[];
   volume_number?: number | null;
   // false = sin inventario en la tienda activa ("No asignado" → el cajero le
   // agrega stock; no se puede cobrar hasta que tenga stock). Default true.

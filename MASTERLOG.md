@@ -4,6 +4,23 @@
 
 ---
 
+### Sesión 2026-12-09 — Paquetes virtuales: vender un paquete descuenta sus piezas (PR #149) — rev tadaima-00198-juf
+
+**Origen:** Joel (2026-12-09): «quien manda es el artículo, no el paquete». En la tienda arman los combos al vuelo sin mover piezas; la misma pieza se vende suelta o en paquete.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00196-cub`. **Dos migraciones:** `2026_12_09_000001_create_sale_item_bundle_components_table` (tabla nueva) y `2026_12_09_000002_disassemble_bundles_for_virtual_stock` (desarma los paquetes armados: piezas al mismo almacén, paquete en 0, log `bundle.virtualized`). **Ojo al regresar:** el código viejo vería los paquetes en 0 (no se venderían hasta armarlos) y cancelar una venta NUEVA de paquete no regresaría sus piezas (regresaría al paquete).
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00196-cub=100 --project tadaimapos --region us-east1`
+
+- **Decisiones de Joel:** falta una pieza → se detiene el cobro (el stock nunca queda negativo) diciendo qué pieza y si hay en bodega; los paquetes armados no se recrean (la migración los desarma); un paquete no se aparta.
+- **Cobro:** `CheckoutService` expande cada paquete a sus piezas de Exhibición y suma pieza suelta + en paquete; 422 «Falta «pieza»: hay X en Exhibición, Y en bodega». Movimiento `venta` por pieza con nota «Paquete PAQ-…». La línea del paquete conserva precio y costo (Σ piezas).
+- **Regresar stock:** snapshot `sale_item_bundle_components` (pieza, almacén, cantidad) para cancelar, devolver y borrar corte; ventas viejas sin snapshot regresan las piezas de la composición actual a Exhibición.
+- **Paquetes:** `assemble`/`disassemble` → 422; composición editable y borrar sin desarmar. `/products?light=1` trae `stock_total` derivado + `bundle_components`; `in_stock` derivado.
+- **Web:** Paquetes sin Armar/Desarmar («Se pueden vender N», qué pieza falta); Caja avisa con `lib/bundleCartStock.ts`; Realtime recalcula paquetes desde sus piezas. Docs, tour y `AGENTS.md`.
+- **Validación:** phpunit SQLite 1,172 ✓ (5 omitidos); Postgres 17 local 1,177 ✓; vitest 1,231 ✓; `check:names` ✓; navegador local (vender, cobro detenido por pieza, cancelar regresa piezas). Candidata y dominio: `/` y `/tadaimaus/` 200, API 401 sin token, «Se pueden vender» en el bundle (`index-CKSVNvtM.js`), las dos migraciones DONE, sin errores en logs tras promover.
+- **App móvil:** PR joeldorado/tadaima-app-pos#5 → `desarrollo` (sin merge, lo publica Ruben): sin Armar/Desarmar, avisos de pieza, 422 traducido y fix del overlay «Generando venta…» que congelaba la pantalla en cualquier cobro rechazado rápido. Mientras no se publique, el botón Armar de la app recibe 422.
+- **Pendientes:** prueba en tienda (vender un paquete y ver bajar sus piezas); confirmar en prod los 16 paquetes en 0 y sus piezas sumadas (la consulta de solo lectura no se corrió en esta sesión). Catálogo público/US no ve paquetes virtuales.
+- **En prod 2026-12-09 (Tijuana).**
+
 ### Sesión 2026-12-08 — El POS ya no se traduce y un fallo de pantalla tiene salida en español (PR #147) — rev tadaima-00196-cub
 
 **Origen:** Tadaima Centro mandó foto y dos videos de una pantalla negra con «Failed to execute 'insertBefore' on 'Node'»: a las 6:20 p.m. después de cobrar con tarjeta, a las 6:58 al bajar el Excel del reporte del día y a las 7:00 al cerrar la caja. Joel pidió revisar logs e imports y aprobó el plan y la promoción.

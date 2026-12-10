@@ -21,7 +21,8 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { ProductCatalogModal } from "@/components/ProductCatalogModal";
 import { QuickStockModal } from "@/components/products/QuickStockModal";
 import { BundleBadge } from "@/components/bundles/BundleBadge";
-import { BUNDLE_NO_STOCK_IN_CAJA } from "@/components/bundles/bundleTokens";
+import { BUNDLE_STOCK_FROM_PIECES } from "@/components/bundles/bundleTokens";
+import { hasKnownPieces, missingPieceName, pieceShortage, pieceShortageMessage } from "@/lib/bundleCartStock";
 import { PreSaleDifusionPanel } from "@/components/presales/PreSaleDifusionPanel";
 import { CameraScannerModal } from "@/components/CameraScannerModal";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
@@ -1880,9 +1881,9 @@ export function SellPage() {
     && p.stock_details !== undefined && p.stock_details.tienda <= 0;
 
   // Abre el modal "Agregar stock" para un producto/tomo no asignado a esta tienda.
-  // Paquetes (2026-10-07): su stock se ARMA desde el menú Paquetes, no se captura aquí.
+  // Paquetes (2026-12-09): no tienen stock propio; se vende de sus piezas.
   const openStockFor = (p: Product) => {
-    if (p.product_type === "bundle") { toast.info(BUNDLE_NO_STOCK_IN_CAJA); return; }
+    if (p.product_type === "bundle") { toast.info(BUNDLE_STOCK_FROM_PIECES); return; }
     setStockModalProduct({
       id: Number(p.id),
       name: p.name + (p.volume_number != null ? ` Vol. ${p.volume_number}` : ""),
@@ -1935,7 +1936,8 @@ export function SellPage() {
     }
     // Stock guard idéntico al de addToCart, pero antes de mutar.
     if (!activeMesa.isPreventa) {
-      const available = availableStockFor(product, mesaId);
+      // Paquete con sus piezas a la vista: el aviso lo da la pieza que falta (abajo).
+      const available = hasKnownPieces(product) ? undefined : availableStockFor(product, mesaId);
       if (available !== undefined && available < 1) {
         const reserved = reservedInOtherMesas(product.id, mesaId);
         toast.error(
@@ -1945,6 +1947,9 @@ export function SellPage() {
         );
         return;
       }
+      // Paquetes (2026-12-09): la pieza suelta y la del paquete salen del mismo stock.
+      const shortage = pieceShortage(mesas, mesaId, product, 1);
+      if (shortage) { toast.error(pieceShortageMessage(shortage)); return; }
     }
     const unitPrice =
       priceLevel === "b" && product.price_b ? product.price_b :
@@ -2043,7 +2048,7 @@ export function SellPage() {
     // Stock cross-caja (solo tabs del mismo browser): si otra caja ya tiene
     // este producto en su carrito, no pasarse del stock_total del catálogo.
     if (!activeMesa.isPreventa) {
-      const available = availableStockFor(product, mesaId);
+      const available = hasKnownPieces(product) ? undefined : availableStockFor(product, mesaId);
       if (available !== undefined && newQty > available) {
         const reserved = reservedInOtherMesas(product.id, mesaId);
         toast.error(
@@ -2053,6 +2058,8 @@ export function SellPage() {
         );
         return;
       }
+      const shortage = pieceShortage(mesas, mesaId, product, newQty);
+      if (shortage) { toast.error(pieceShortageMessage(shortage)); return; }
     }
 
     const unitPrice =
@@ -2146,7 +2153,7 @@ export function SellPage() {
       const otherLinesQty = activeMesa.items
         .filter(i => i.product.id === currentItem.product.id && i.lineId !== lineId)
         .reduce((s, i) => s + i.quantity, 0);
-      const available = availableStockFor(currentItem.product, mesaId);
+      const available = hasKnownPieces(currentItem.product) ? undefined : availableStockFor(currentItem.product, mesaId);
       if (available !== undefined && newQty + otherLinesQty > available) {
         const reserved = reservedInOtherMesas(currentItem.product.id, mesaId);
         toast.error(
@@ -2156,6 +2163,8 @@ export function SellPage() {
         );
         return;
       }
+      const shortage = pieceShortage(mesas, mesaId, currentItem.product, newQty + otherLinesQty);
+      if (shortage) { toast.error(pieceShortageMessage(shortage)); return; }
     }
 
     const unitPrice = currentItem.depositAmount != null && currentItem.quantity > 0
@@ -3938,6 +3947,9 @@ export function SellPage() {
       const productName = stockMatch[1];
       const availableNum = Math.floor(parseFloat(stockMatch[2]));
       const mesaId = activeMesa.id;
+      // Paquete (2026-12-09): el server dice qué pieza falta ("Falta «Vegeta»: hay 3…").
+      const pieceDetail = msg.match(/Falta «[^»]+».*$/)?.[0] ?? "";
+      const detail = pieceDetail ? ` ${pieceDetail}` : "";
 
       updMesa(mesaId, m => ({
         ...m,
@@ -3952,7 +3964,7 @@ export function SellPage() {
 
       if (availableNum > 0) {
         toast.warning(
-          `Stock de "${productName}" se actualizó a ${availableNum}. Ajustamos la venta — revisa y cobra de nuevo.`,
+          `Stock de "${productName}" se actualizó a ${availableNum}.${detail} Ajustamos la venta — revisa y cobra de nuevo.`,
           {
             duration: 7000,
             style: AMBER_TOAST,
@@ -3960,7 +3972,7 @@ export function SellPage() {
         );
       } else {
         toast.error(
-          `"${productName}" sin stock disponible. Lo quitamos de la venta.`,
+          `"${productName}" sin stock disponible.${detail} Lo quitamos de la venta.`,
           {
             duration: 7000,
             style: { background: '#2d0a00', color: '#fff', border: '1px solid rgba(224,34,26,0.4)', borderRadius: '16px' },
@@ -5936,7 +5948,7 @@ export function SellPage() {
                                   fontSize: 10, fontWeight: 900, letterSpacing: "0.06em",
                                   color: "#f87171", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.35)",
                                 }}>
-                                  Agotado
+                                  {missingPieceName(p) ? `Agotado · falta ${missingPieceName(p)}` : "Agotado"}
                                 </span>
                               )}
                             </p>
@@ -5994,11 +6006,11 @@ export function SellPage() {
                                 style={{ background: "rgba(245,158,11,0.10)", borderColor: "rgba(245,158,11,0.35)", color: "#f59e0b" }}
                                 onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(245,158,11,0.18)"; }}
                                 onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(245,158,11,0.10)"; }}
-                                title={p.product_type === "bundle" ? "Este paquete no está armado en esta tienda — ármalo desde Paquetes" : "Sin stock en esta tienda — agrégalo para poder venderlo"}
+                                title={p.product_type === "bundle" ? BUNDLE_STOCK_FROM_PIECES : "Sin stock en esta tienda — agrégalo para poder venderlo"}
                               >
                                 <Plus size={14} />
                                 <span className="text-[11px] font-black uppercase tracking-widest">
-                                  {p.product_type === "bundle" ? "Sin armar · ve a Paquetes" : "No asignado · Agregar stock"}
+                                  {p.product_type === "bundle" ? "Agotado · falta una pieza" : "No asignado · Agregar stock"}
                                 </span>
                               </button>
                             ) : getPriceLevels(p).map(lvl => {
@@ -8779,7 +8791,7 @@ export function SellPage() {
           }}
           isRefreshing={productsQuery.isFetching}
           onAddStock={(p) => {
-            if (p.product_type === "bundle") { toast.info(BUNDLE_NO_STOCK_IN_CAJA); return; }
+            if (p.product_type === "bundle") { toast.info(BUNDLE_STOCK_FROM_PIECES); return; }
             setStockModalProduct({
               id: Number(p.id),
               name: p.name + (p.volume_number != null ? ` Vol. ${p.volume_number}` : ""),

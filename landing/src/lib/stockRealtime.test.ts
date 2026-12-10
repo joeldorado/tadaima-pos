@@ -54,6 +54,27 @@ describe("applyStockEvents", () => {
     expect([...result.inCajaList]).toEqual([1]);
   });
 
+  test("un paquete se recalcula con el aviso de una de sus piezas (paquetes virtuales)", () => {
+    const queryClient = new QueryClient();
+    const bundle = {
+      id: 100, name: "Paquete", product_type: "bundle", stock_total: 3, stock_bodega: 0,
+      bundle_components: [
+        { product_id: 1, name: "Goku", quantity: 1, stock: 10 },
+        { product_id: 2, name: "Vegeta", quantity: 2, stock: 6 },
+      ],
+    };
+    queryClient.setQueryData(topKey, { data: [bundle, light(2, 6)] });
+
+    applyStockEvents(queryClient, STORE, [event(2, 3)]);
+
+    const data = queryClient.getQueryData<{ data: Array<Record<string, unknown>> }>(topKey)!.data;
+    expect(data[0]).toMatchObject({
+      stock_total: 1,
+      bundle_components: [expect.objectContaining({ stock: 10 }), expect.objectContaining({ stock: 3 })],
+    });
+    expect(data[1]).toMatchObject({ stock_total: 3 });
+  });
+
   test("no toca la lista de otra tienda", () => {
     const queryClient = new QueryClient();
     const otherKey = ["products", "light", "top", { store_id: 4 }];

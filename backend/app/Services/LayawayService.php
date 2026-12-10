@@ -37,6 +37,12 @@ class LayawayService
         return DB::transaction(function () use ($data, $userId) {
             $productId = (int) $data['product_id'];
             $quantity  = (int) ($data['quantity'] ?? 1);
+
+            // Paquetes virtuales (2026-12-09, decisión de Joel): un paquete no
+            // tiene stock propio y no se aparta; se apartan sus piezas.
+            if (\App\Models\Product::whereKey($productId)->where('product_type', 'bundle')->exists()) {
+                throw new \DomainException('Un paquete no se aparta: aparta sus piezas por separado.');
+            }
             $price     = isset($data['price'])
                 ? (float) $data['price']
                 : $this->resolvePrice($productId);

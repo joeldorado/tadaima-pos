@@ -145,6 +145,14 @@ class TopProductsReportTest extends TestCase
         $paqueteTomos = $this->makeProduct(250, 140);
         $paqueteTomos->update(['product_type' => 'bundle', 'bundle_kind' => 'manga']);
         $borrado = $this->makeProduct(80, 30);
+        // Paquetes virtuales (2026-12-09): venderlos saca sus piezas, así que llevan una.
+        foreach ([$paquete, $paqueteTomos] as $bundle) {
+            $pieza = $this->makeProduct(10, 5);
+            DB::table('product_bundle_items')->insert([
+                'bundle_product_id' => $bundle->id, 'component_product_id' => $pieza->id,
+                'quantity' => 1, 'position' => 0, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
         foreach ([$regular, $tomo, $paquete, $paqueteTomos, $borrado] as $p) {
             $this->sell($p, 1, (float) $p->price->price_1);
         }

@@ -8,7 +8,7 @@
 > Detalle adicional: [`CLAUDE.md`](CLAUDE.md) (comandos y arquitectura del frontend) y
 > [`backend/AGENTS.md`](backend/AGENTS.md) (API, ADRs y referencia de endpoints).
 >
-> Última revisión: 2026-12-08.
+> Última revisión: 2026-12-09.
 
 ---
 
@@ -407,33 +407,58 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
 - Pendiente: la app móvil no muestra la etiqueta. (Desde 2026-12-07 editar un producto ya no crea filas en
   0 en los almacenes que no se tocaron: ver «Guardar stock a mano».)
 
-### Paquetes (2026-10-07)
+### Paquetes (2026-10-07; virtuales desde 2026-12-09)
 - Un **paquete** es un producto (`products.product_type='bundle'`) hecho de 2+ productos con
   cantidad (`product_bundle_items`). Se vende en Caja como cualquier producto (SKU `PAQ-0001`
-  y EAN-13 interno). Vender un paquete descuenta **solo** el stock del paquete.
-- **Armar** N en una tienda saca N×qty de cada componente (Exhibición primero y lo que falte
-  de Bodega, o el almacén que se fuerce por componente) y mete N paquetes en Exhibición.
-  **Desarmar** lo regresa (a Exhibición o a Bodega). Todo queda en `bundle_assemblies` y en
-  `inventory_movements` tipo `transferencia` con `reference PAQ-{id}`.
-- "Puedes armar N" por tienda = `min_i floor((exh_i + bod_i) / qty_i)`; lo calcula solo el
-  backend (`BundleAvailability`) y es exactamente lo que `assemble` acepta.
-- El stock de un paquete **no se ajusta a mano** (QuickStock / `PUT /inventory` lo rechazan);
-  la composición no se edita mientras haya armados; un producto que es componente no se
-  borra (primero quítalo del paquete). Definición global, stock por tienda; cualquier rol crea y
-  arma en su tienda; editar = admin/gerente (como productos); borrar = permiso de borrar productos.
+  y EAN-13 interno).
+- **Paquetes virtuales (2026-12-09, decisión de Joel: «quien manda es el artículo»).** Un paquete
+  **no tiene stock propio ni se arma**: en la tienda arman los combos al vuelo sin mover piezas, y la
+  misma pieza se vende suelta o en paquete. Reglas:
+  - **Vender un paquete descuenta sus piezas** de Exhibición (paquetes × qty de cada pieza), con
+    movimientos `venta` `VENTA-{id}` por pieza. `CheckoutService::reserveStock` suma pieza suelta + pieza
+    dentro de paquetes y bloquea por pieza. Lo que salió queda en **`sale_item_bundle_components`**
+    (pieza, almacén, qty por paquete, piezas): cancelar (`SaleCancellationService`), devolver
+    (`SalesController::return`) y borrar el corte (`CashSessionDeletionService`) regresan exactamente
+    eso aunque la composición cambie después. Ventas de paquete anteriores (sin esa tabla) regresan las
+    piezas de la composición actual a Exhibición (`App\Support\BundleSalePieces`).
+  - **Si a una pieza no le alcanza, se detiene el cobro** (el stock nunca queda negativo): 422
+    «Stock insuficiente en Exhibición para '{paquete}'. Disponible: N, solicitado: M. Falta «{pieza}»: hay
+    X en Exhibición[, Y en bodega].». Lleva el nombre del PAQUETE a propósito: el regex de
+    `SellPage.handleCheckoutError` ajusta esa línea. Bodega no cuenta (Caja solo vende Exhibición).
+  - **«Se pueden vender N»** por tienda = `min_i floor(exh_i / qty_i)`, negativo = 0 (`App\Support\BundleStock`,
+    `BundleAvailability`). `/products?light=1&store_id` lo devuelve como `stock_total` del paquete
+    (`stock_bodega` 0) con `bundle_components[{product_id, name, quantity, stock}]`, en una consulta extra
+    solo si la página trae paquetes (regla 12); `in_stock=1` lo filtra igual. Los paquetes salen en el
+    listado de todas las tiendas (no tienen fila de `inventory`).
+  - **Caja** avisa antes del servidor: `landing/src/lib/bundleCartStock.ts` (puro, con tests) suma la
+    demanda de cada pieza en todas las mesas (sueltas + dentro de paquetes) en `addToCart`,
+    `addScanToCart` y `updateQty`. Un paquete en 0 sale «Agotado · falta una pieza». Stock en vivo: un aviso
+    de una pieza recalcula los paquetes en caché (`refreshBundle` en `lib/stockRealtime.ts`); el trigger no
+    manda avisos de paquetes porque no tienen inventario.
+  - `POST /bundles/{id}/assemble|disassemble` → 422 «Los paquetes ya no se arman…» (la ruta se queda
+    para la app móvil vieja). La pantalla Paquetes ya no tiene Armar/Desarmar; el historial de armados
+    viejos se ve en el detalle.
+  - **Un paquete no se aparta** (`LayawayService`, 422 «aparta sus piezas por separado»).
+  - **Migración `2026_12_09_000002`:** desarmó los paquetes armados (16 de 1 pieza en Macro al
+    2026-12-09): cada pieza regresó al almacén donde estaba el paquete, el paquete quedó en 0, con
+    movimientos `transferencia` `PAQ-{id}`, renglón `desarmado` en `bundle_assemblies` y log
+    `bundle.virtualized`. Filas negativas → 0 sin mover piezas. Idempotente.
+  - **Rollback de revisión:** el código anterior vende el paquete de SU fila de inventario (en 0): los
+    paquetes simplemente no se venderían, sin daño. Cancelar en el código viejo una venta de paquete hecha
+    con el nuevo regresaría 1 paquete y no las piezas (corregir a mano).
+- El stock de un paquete **no se ajusta a mano** (QuickStock / `PUT /inventory` lo rechazan: ajusta el de
+  sus piezas). La composición se edita siempre (las ventas guardan su snapshot) y borrar un paquete ya no
+  pide desarmar; un producto que es componente no se borra (primero quita el paquete). Definición global;
+  cualquier rol crea; editar = admin/gerente (como productos); borrar = permiso de borrar productos.
 - **No se trasladan entre tiendas** (2026-10-08): `POST /transfers` y recibir un traslado con un
-  paquete responden 422 ("desármalo aquí y ármalo en la otra tienda"). Un traslado lo dejaría
-  atorado en Bodega u otra tienda sin forma de moverlo.
-- **Candado de borrar / editar composición** (2026-10-08): bloquea si CUALQUIER fila de
-  `inventory` del paquete es ≠ 0, no la suma (+2 en una tienda y −2 en otra sigue bloqueando;
-  una sola fila negativa también, con su propio mensaje). Al calcular "puedes armar N", el stock
-  negativo de un componente cuenta como 0 — igual que `assemble`. `tadaima:depurar-tomos` deja
-  los paquetes fuera y nunca borra ni desactiva un componente.
+  paquete responden 422 («traslada sus piezas»). En la otra tienda el paquete se vende de sus piezas.
+- Existencias por Tienda ya no tiene el chip «Paquetes». `tadaima:depurar-tomos` deja los paquetes fuera
+  y nunca borra ni desactiva un componente.
 - **Costo del paquete** (2026-10-14) = Σ costo de sus piezas × qty y **sigue a sus piezas**: al
   cambiar el costo de un componente (editar producto o tomo, homologar costo de tomos, import) se
   recalcula solo (`App\Support\BundleCost`). Es el que se congela en `sale_items.cost` al vender.
-- En la pantalla, la composición no se edita: otra combinación = paquete nuevo. El cajero no ve
-  Editar/Activar ni Borrar (el backend se los niega); Traslados muestra el motivo real del 422 y
+- En la pantalla, la composición no se edita (el API sí lo permite): otra combinación = paquete nuevo. El
+  cajero no ve Editar/Activar ni Borrar (el backend se los niega); Traslados muestra el motivo real del 422 y
   su buscador ya no ofrece paquetes.
 - **Paquetes de tomos (2026-11-30, pedido de la tienda):** `products.bundle_kind` = `'manga'` (paquete de
   tomos, SKU `PAQT-0001` con numeración propia) o `'product'`/NULL (paquete de productos, `PAQ-0001`). **No se
@@ -665,7 +690,8 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   cuando vende. `lib/cajaStock.ts` arma el stock con la de `dataUpdatedAt` mayor y pone al día las líneas del
   carrito (aviso si ya no alcanza). No vuelvas a dejar que la lista mande sobre la búsqueda. Todo cambio de stock
   hecho desde una pantalla llama `invalidateStockQueries` (`lib/stockCaches.ts`). El servidor valida el stock por
-  PRODUCTO, no por línea (`CheckoutService::reserveStock`).
+  PRODUCTO, no por línea (`CheckoutService::reserveStock`); desde 2026-12-09 suma también las piezas que van dentro de
+  paquetes, y Caja hace lo mismo antes de cobrar (`lib/bundleCartStock.ts`, ver «Paquetes»).
 - **Stock en vivo (Supabase Realtime, 2026-12-03, pedido de Joel: «sin recargas»).** Es la única excepción a
   «Sin auto-recarga», y no consulta al servidor: aplica avisos.
   - **Base:** un trigger en `inventory` (`App\Support\Realtime\StockBroadcastSql`, migración

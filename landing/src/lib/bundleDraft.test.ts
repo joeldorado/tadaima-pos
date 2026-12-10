@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Bundle, ProductLight } from "@tadaima/api";
 import {
   addComponent,
-  assembleErrorText,
+  bundleErrorText,
   componentsSentence,
   componentsSignature,
   draftFromBundle,
@@ -21,7 +21,6 @@ import {
   toDraftComponent,
   toggleComponent,
   totalPieces,
-  validateArmado,
   validateComponentes,
   validateDatos,
 } from "./bundleDraft";
@@ -50,13 +49,11 @@ const validDraft = (over: Partial<BundleDraft> = {}): BundleDraft => ({
 });
 
 describe("emptyDraft", () => {
-  it("arranca sin componentes, sin armar y con 1 paquete a armar por default", () => {
+  it("arranca sin componentes ni datos", () => {
     const d = emptyDraft();
     expect(d.components).toEqual([]);
     expect([d.name, d.sku, d.barcode, d.price1]).toEqual(["", "", "", ""]);
-    expect([d.nameTouched, d.skuTouched, d.buildNow]).toEqual([false, false, false]);
-    expect(d.buildQty).toBe("1");
-    expect(d.buildStoreId).toBeNull();
+    expect([d.nameTouched, d.skuTouched]).toEqual([false, false]);
   });
 });
 
@@ -174,24 +171,6 @@ describe("validateDatos", () => {
   });
 });
 
-describe("validateArmado", () => {
-  it("sin 'armar ahora' no valida nada", () => {
-    expect(validateArmado(validDraft({ buildNow: false, buildQty: "" }), 0)).toBeNull();
-  });
-
-  it("pide tienda, cantidad ≥ 1 y respeta el tope del server", () => {
-    expect(validateArmado(validDraft({ buildNow: true }), 5)).toMatch(/elige una tienda/);
-    expect(validateArmado(validDraft({ buildNow: true, buildStoreId: 1, buildQty: "0" }), 5)).toMatch(/1 o más/);
-    expect(validateArmado(validDraft({ buildNow: true, buildStoreId: 1, buildQty: "abc" }), 5)).toMatch(/1 o más/);
-    expect(validateArmado(validDraft({ buildNow: true, buildStoreId: 1, buildQty: "6" }), 5)).toBe("En esa tienda solo puedes armar 5.");
-    expect(validateArmado(validDraft({ buildNow: true, buildStoreId: 1, buildQty: "5" }), 5)).toBeNull();
-  });
-
-  it("sin tope conocido (null) deja pasar cualquier cantidad válida", () => {
-    expect(validateArmado(validDraft({ buildNow: true, buildStoreId: 1, buildQty: "50" }), null)).toBeNull();
-  });
-});
-
 describe("draftToInput", () => {
   it("manda la forma exacta: descripción null, precios opcionales null, sin sku/barcode vacíos", () => {
     const input = draftToInput(validDraft({ name: " Paquete Saiyajin ", sku: "", price1: "450.50" }));
@@ -254,7 +233,6 @@ describe("draftFromBundle", () => {
       productId: 1, hasCost: false, name: "Goku", sku: "FIG-001", image: "g.png", quantity: 2, unitPrice: 0, stockExh: null, stockBod: null,
     });
     expect(d.components[1].hasCost).toBe(true);
-    expect(d.buildNow).toBe(false);
   });
 
   it("descripción y código null quedan como cadena vacía", () => {
@@ -313,29 +291,26 @@ describe("isEmptyBundleDraft", () => {
   it("cualquier otra captura lo hace no-vacío", () => {
     expect(isEmptyBundleDraft({ ...emptyDraft(), name: "x" })).toBe(false);
     expect(isEmptyBundleDraft({ ...emptyDraft(), components: [GOKU] })).toBe(false);
-    expect(isEmptyBundleDraft({ ...emptyDraft(), buildNow: true })).toBe(false);
-    // La tienda y la cantidad las pre-llena el asistente: no cuentan como captura.
-    expect(isEmptyBundleDraft({ ...emptyDraft(), buildStoreId: 3 })).toBe(true);
-    expect(isEmptyBundleDraft({ ...emptyDraft(), buildQty: "3" })).toBe(true);
+    expect(isEmptyBundleDraft({ ...emptyDraft(), price1: "100" })).toBe(false);
   });
 });
 
-describe("assembleErrorText", () => {
+describe("bundleErrorText", () => {
   it("usa el message del error", () => {
-    expect(assembleErrorText({ message: "No hay stock" }, "Falló")).toBe("No hay stock");
-    expect(assembleErrorText(new Error("Sin red"), "Falló")).toBe("Sin red");
+    expect(bundleErrorText({ message: "No hay stock" }, "Falló")).toBe("No hay stock");
+    expect(bundleErrorText(new Error("Sin red"), "Falló")).toBe("Sin red");
   });
 
   it("con errors de validación gana el primer mensaje de campo", () => {
-    const err = { message: "Datos inválidos", errors: { quantity: ["Solo puedes armar 3."], store_id: ["Elige tienda"] } };
-    expect(assembleErrorText(err, "Falló")).toBe("Solo puedes armar 3.");
+    const err = { message: "Datos inválidos", errors: { components: ["Elige al menos 2 productos."], name: ["Falta nombre"] } };
+    expect(bundleErrorText(err, "Falló")).toBe("Elige al menos 2 productos.");
   });
 
   it("vacío, null o sin forma conocida → fallback", () => {
-    expect(assembleErrorText({ message: "" }, "Falló")).toBe("Falló");
-    expect(assembleErrorText({ message: "", errors: {} }, "Falló")).toBe("Falló");
-    expect(assembleErrorText(null, "Falló")).toBe("Falló");
-    expect(assembleErrorText("texto", "Falló")).toBe("Falló");
+    expect(bundleErrorText({ message: "" }, "Falló")).toBe("Falló");
+    expect(bundleErrorText({ message: "", errors: {} }, "Falló")).toBe("Falló");
+    expect(bundleErrorText(null, "Falló")).toBe("Falló");
+    expect(bundleErrorText("texto", "Falló")).toBe("Falló");
   });
 });
 

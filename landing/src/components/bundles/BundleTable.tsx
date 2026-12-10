@@ -1,4 +1,4 @@
-import { PackageMinus, PackagePlus, Tag } from "lucide-react";
+import { Tag } from "lucide-react";
 import type { Bundle } from "@tadaima/api";
 import type { BundleViewer } from "@/hooks/queries/useBundles";
 import { availabilityFor, availabilityTone, savingsPct } from "@/lib/bundleMath";
@@ -6,7 +6,7 @@ import { PromoButton } from "@/components/promos/PromoButton";
 import { ProductThumb } from "@/components/promos/ProductPickerRows";
 import { AMBER, CARD_BG, CARD_BORDER, GRAY, GREEN, POPUP_BG, TEXT_HI, TEXT_MD, fmtMoney, tint } from "@/components/promos/promoTokens";
 import { PRICE_LEVEL_COLORS } from "@/lib/priceLevels";
-import { BuildablePill } from "./BundleAvailability";
+import { SellablePill } from "./BundleAvailability";
 import { BundleCardMenu } from "./BundleCardMenu";
 import type { BundleListActions } from "./BundleList";
 import { TONE_COLOR } from "./bundleTokens";
@@ -28,9 +28,8 @@ const totalPieces = (bundle: Bundle): number => bundle.components.reduce((acc, c
  */
 export function BundleTable({
   bundles, viewer, storeId, togglingId,
-  onAssemble, onDisassemble, onLabel, onDetail, onEdit, onToggleActive, onDelete,
+  onLabel, onDetail, onEdit, onToggleActive, onDelete,
 }: BundleTableProps) {
-  const canOperate = viewer.isAdmin || viewer.storeId != null;
   return (
     <div className="overflow-auto rounded-3xl" style={{ background: CARD_BG, border: CARD_BORDER, maxHeight: "calc(100vh - 260px)" }} data-testid="bundle-table" data-tour="bundles-list">
       <table className="w-full border-collapse text-left" style={{ minWidth: 760 }}>
@@ -39,8 +38,7 @@ export function BundleTable({
             <th style={TH}>Paquete</th>
             <th style={{ ...TH, textAlign: "right" }}>Precio</th>
             <th style={{ ...TH, textAlign: "right" }}>Lleva</th>
-            <th style={{ ...TH, textAlign: "right" }}>{storeId != null ? "Armados" : "Armados por tienda"}</th>
-            <th style={TH}>Puedes armar</th>
+            <th style={TH}>{storeId != null ? "Se pueden vender" : "Se pueden vender por tienda"}</th>
             <th style={{ ...TH, textAlign: "right" }}>Acciones</th>
           </tr>
         </thead>
@@ -49,10 +47,6 @@ export function BundleTable({
             const price = bundle.prices.price_1 ?? 0;
             const savings = savingsPct(price, bundle.suggested_price_sum);
             const store = availabilityFor(bundle, storeId);
-            const anyBuildable = bundle.availability.some(row => row.max_buildable > 0);
-            const anyAssembled = bundle.availability.some(row => row.stock_exhibicion > 0);
-            const canAssemble = bundle.active && (store ? store.max_buildable > 0 : anyBuildable);
-            const canDisassemble = store ? store.stock_exhibicion > 0 : anyAssembled;
             return (
               <tr key={bundle.id} style={{ borderTop: CARD_BORDER, opacity: bundle.active ? 1 : 0.65 }} data-testid={`bundle-row-${bundle.id}`}>
                 <td style={{ ...TD, minWidth: 280 }}>
@@ -81,34 +75,19 @@ export function BundleTable({
                 <td className="tabular-nums" style={{ ...TD, textAlign: "right", whiteSpace: "nowrap", color: TEXT_MD, fontWeight: 600 }}>
                   {bundle.components_count} prod. · {totalPieces(bundle)} pzas
                 </td>
-                <td className="tabular-nums" style={{ ...TD, textAlign: "right", whiteSpace: "nowrap", fontWeight: 800, color: TEXT_HI }}>
-                  {store
-                    ? store.stock_exhibicion.toLocaleString("es-MX")
-                    : bundle.availability.length === 0 ? "—" : bundle.availability.map(row => (
-                      <span key={row.store_id} className="block text-[13px]">
-                        <span style={{ color: TEXT_MD, fontWeight: 600 }}>{row.store_name}:</span> {row.stock_exhibicion.toLocaleString("es-MX")}
-                      </span>
-                    ))}
-                </td>
                 <td style={{ ...TD, whiteSpace: "nowrap" }}>
                   {store ? (
-                    <BuildablePill max={store.max_buildable} storeName={store.store_name} size="sm" />
+                    <SellablePill max={store.sellable} storeName={store.store_name} size="sm" />
                   ) : (
                     bundle.availability.map(row => (
-                      <span key={row.store_id} className="block text-[13px] font-bold tabular-nums" style={{ color: TONE_COLOR[availabilityTone(row.max_buildable)] }}>
-                        {row.store_name}: {row.max_buildable.toLocaleString("es-MX")}
+                      <span key={row.store_id} className="block text-[13px] font-bold tabular-nums" style={{ color: TONE_COLOR[availabilityTone(row.sellable)] }}>
+                        {row.store_name}: {row.sellable.toLocaleString("es-MX")}
                       </span>
                     ))
                   )}
                 </td>
                 <td style={{ ...TD, textAlign: "right", whiteSpace: "nowrap" }}>
                   <span className="inline-flex items-center justify-end gap-1">
-                    {canOperate && (
-                      <>
-                        <PromoButton variant={canAssemble ? "primary" : "secondary"} icon={<PackagePlus size={16} aria-hidden />} disabled={!canAssemble} onClick={() => onAssemble(bundle)} className="px-3" data-testid={`assemble-${bundle.id}`}>Armar</PromoButton>
-                        <PromoButton icon={<PackageMinus size={16} aria-hidden />} disabled={!canDisassemble} onClick={() => onDisassemble(bundle)} className="px-3" data-testid={`disassemble-${bundle.id}`}>Desarmar</PromoButton>
-                      </>
-                    )}
                     <PromoButton icon={<Tag size={16} aria-hidden />} onClick={() => onLabel(bundle)} className="px-3" aria-label={`Etiqueta de ${bundle.name}`} data-testid={`label-${bundle.id}`}>
                       <span className="sr-only sm:not-sr-only">Etiqueta</span>
                     </PromoButton>

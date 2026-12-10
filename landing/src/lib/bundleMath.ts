@@ -1,11 +1,11 @@
-import type { Bundle, BundleSource, BundleStoreAvailability } from "@tadaima/api";
+import type { Bundle, BundleStoreAvailability } from "@tadaima/api";
 
 /**
- * Aritmética pura de Paquetes: cuántos se pueden armar con el stock que hay,
- * qué componente limita, precio sugerido y ahorro. Sin React ni API — se usa
- * en el asistente (vista previa local mientras llega la del server) y en los
- * modales de armar/desarmar. El server SIEMPRE recalcula al armar; esto es
- * solo para pintar la pantalla al instante.
+ * Aritmética pura de Paquetes: cuántos se pueden vender con las piezas que hay,
+ * qué pieza limita, precio sugerido y ahorro. Sin React ni API — se usa en el
+ * asistente (vista previa local mientras llega la del server) y en la lista.
+ * Paquetes virtuales (2026-12-09): el paquete no tiene stock propio; vender uno
+ * saca sus piezas de Exhibición. El server SIEMPRE recalcula al cobrar.
  */
 
 export interface BundleLine {
@@ -20,76 +20,32 @@ export type StockByProduct = ReadonlyMap<number, number>;
 export type AvailabilityTone = "green" | "amber" | "red";
 
 /** Hasta aquí (inclusive) la disponibilidad se pinta en ámbar: "quedan pocos". */
-export const LOW_BUILDABLE = 2;
+export const LOW_SELLABLE = 2;
 
-/** Paquetes que alcanza a armar UNA línea con su stock; cantidad inválida = 0. */
-function lineBuildable(line: BundleLine, stock: StockByProduct): number {
+/** Paquetes que alcanza UNA pieza con su stock; cantidad inválida = 0. */
+function lineSellable(line: BundleLine, stock: StockByProduct): number {
   if (line.quantity <= 0) return 0;
   const available = stock.get(line.productId) ?? 0;
   return Math.max(Math.floor(available / line.quantity), 0);
 }
 
 /**
- * Máximo de paquetes armables = el mínimo entre componentes de
- * floor(stock / piezas por paquete). Sin componentes, sin stock o con una
- * cantidad ≤ 0 → 0.
+ * Paquetes que se pueden vender = el mínimo entre piezas de
+ * floor(stock / piezas por paquete). Sin piezas, sin stock o con una
+ * cantidad ≤ 0 → 0. Un stock negativo cuenta como 0.
  */
-export function maxBuildable(lines: readonly BundleLine[], stock: StockByProduct): number {
+export function maxSellable(lines: readonly BundleLine[], stock: StockByProduct): number {
   if (lines.length === 0) return 0;
-  return lines.reduce((min, line) => Math.min(min, lineBuildable(line, stock)), Number.POSITIVE_INFINITY);
+  return lines.reduce((min, line) => Math.min(min, lineSellable(line, stock)), Number.POSITIVE_INFINITY);
 }
 
-/**
- * Igual que `maxBuildable` pero cada componente toma de donde diga `sources`:
- * 'store' solo Exhibición, 'bodega' solo Bodega, 'auto' (o sin entrada) ambas.
- */
-export function maxBuildableWithSources(
-  lines: readonly BundleLine[],
-  stockExh: StockByProduct,
-  stockBod: StockByProduct,
-  sources: ReadonlyMap<number, BundleSource>,
-): number {
-  const effective = new Map<number, number>();
-  for (const line of lines) {
-    const exh = stockExh.get(line.productId) ?? 0;
-    const bod = stockBod.get(line.productId) ?? 0;
-    const source = sources.get(line.productId) ?? "auto";
-    const available = source === "store" ? exh : source === "bodega" ? bod : exh + bod;
-    effective.set(line.productId, available);
-  }
-  return maxBuildable(lines, effective);
-}
-
-/** Ids de los componentes que son cuello de botella (su tope = el máximo global). */
+/** Ids de las piezas que limitan (su tope = el máximo global). */
 export function limitingComponents(lines: readonly BundleLine[], stock: StockByProduct): number[] {
   if (lines.length === 0) return [];
-  const max = maxBuildable(lines, stock);
+  const max = maxSellable(lines, stock);
   return lines
-    .filter((line) => lineBuildable(line, stock) === max)
+    .filter((line) => lineSellable(line, stock) === max)
     .map((line) => line.productId);
-}
-
-export interface ComponentUsage {
-  productId: number;
-  quantity: number;
-  /** Piezas que consume armar `buildQty` paquetes. */
-  needed: number;
-  available: number;
-  enough: boolean;
-}
-
-/** Cuánto consume cada componente al armar `buildQty` paquetes y si alcanza. */
-export function componentUsage(
-  lines: readonly BundleLine[],
-  stock: StockByProduct,
-  buildQty: number,
-): ComponentUsage[] {
-  const qty = Math.max(buildQty, 0);
-  return lines.map((line) => {
-    const needed = line.quantity * qty;
-    const available = stock.get(line.productId) ?? 0;
-    return { productId: line.productId, quantity: line.quantity, needed, available, enough: available >= needed };
-  });
 }
 
 /** Suma de precio × piezas de los componentes (2 decimales). Sin precio = $0. */
@@ -107,10 +63,10 @@ export function savingsPct(bundlePrice: number, sum: number): number | null {
   return Math.round((1 - bundlePrice / sum) * 100);
 }
 
-/** Semáforo de disponibilidad: 0 → rojo; 1..LOW_BUILDABLE → ámbar; más → verde. */
+/** Semáforo de disponibilidad: 0 → rojo; 1..LOW_SELLABLE → ámbar; más → verde. */
 export function availabilityTone(max: number): AvailabilityTone {
   if (max <= 0) return "red";
-  if (max <= LOW_BUILDABLE) return "amber";
+  if (max <= LOW_SELLABLE) return "amber";
   return "green";
 }
 
@@ -123,14 +79,31 @@ export function availabilityFor(
   return bundle.availability.find((entry) => entry.store_id === storeId) ?? null;
 }
 
-/** "Macro: puedes armar 3 · Centro: 1" — resumen de una línea para la tarjeta. */
-export function buildableSummary(availability: readonly BundleStoreAvailability[]): string {
-  if (availability.length === 0) return "Sin tiendas con inventario";
+/** "Macro: se pueden vender 3 · Centro: 1" — resumen de una línea. */
+export function sellableSummary(availability: readonly BundleStoreAvailability[]): string {
+  if (availability.length === 0) return "Sin tiendas";
   return availability
     .map((entry, i) => (i === 0
-      ? `${entry.store_name}: puedes armar ${entry.max_buildable}`
-      : `${entry.store_name}: ${entry.max_buildable}`))
+      ? `${entry.store_name}: se pueden vender ${entry.sellable}`
+      : `${entry.store_name}: ${entry.sellable}`))
     .join(" · ");
+}
+
+/**
+ * Qué falta para vender uno más en esa tienda: las piezas que no alcanzan en
+ * Exhibición, con lo que hay en bodega ("Falta «Vegeta»: hay 1 de 2, 3 en bodega").
+ * Lista vacía si sí alcanza.
+ */
+export function missingPieces(row: Pick<BundleStoreAvailability, "sellable" | "components">): string[] {
+  const next = Math.max(row.sellable, 0) + 1;
+  return row.components
+    .filter((c) => Math.max(c.stock_exhibicion, 0) < c.quantity * next && c.limiting)
+    .map((c) => {
+      const exh = Math.max(c.stock_exhibicion, 0);
+      const bod = Math.max(c.stock_bodega, 0);
+      const bodega = bod > 0 ? `, ${bod.toLocaleString("es-MX")} en bodega` : "";
+      return `Falta «${c.name}»: hay ${exh.toLocaleString("es-MX")} de ${(c.quantity * next).toLocaleString("es-MX")}${bodega}`;
+    });
 }
 
 /** Piezas totales por paquete (las cantidades ≤ 0 no cuentan). */

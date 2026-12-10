@@ -53,10 +53,6 @@ export interface BundleDraft {
   sku: string;
   skuTouched: boolean;
   barcode: string;
-  /** Paso 3: armar paquetes en cuanto se guarde. */
-  buildNow: boolean;
-  buildQty: string;
-  buildStoreId: number | null;
 }
 
 export function emptyDraft(): BundleDraft {
@@ -73,9 +69,6 @@ export function emptyDraft(): BundleDraft {
     sku: "",
     skuTouched: false,
     barcode: "",
-    buildNow: false,
-    buildQty: "1",
-    buildStoreId: null,
   };
 }
 
@@ -221,19 +214,6 @@ export function socioPriceWarning(price1: string, price2: string): string | null
   return null;
 }
 
-/**
- * Paso "Revisar y armar": solo valida si se pidió armar ahora.
- * `maxForStore` = tope que calculó el server para la tienda elegida (null = aún no se sabe).
- */
-export function validateArmado(draft: BundleDraft, maxForStore: number | null): string | null {
-  if (!draft.buildNow) return null;
-  if (draft.buildStoreId == null) return "Para armar ahora elige una tienda.";
-  const qty = parseInt(draft.buildQty, 10);
-  if (!Number.isFinite(qty) || qty < 1) return "Escribe cuántos paquetes quieres armar (1 o más).";
-  if (maxForStore != null && qty > maxForStore) return `En esa tienda solo puedes armar ${maxForStore}.`;
-  return null;
-}
-
 const optionalMoney = (value: string): number | null => (value.trim() ? toMoney(value) : null);
 
 /** Body para POST/PUT. SKU y código solo viajan si tienen valor (el server genera el SKU si falta). */
@@ -342,9 +322,8 @@ export function draftLines(draft: Pick<BundleDraft, "components">): BundleCompon
 /** true si el usuario no ha capturado nada (el código de barras no cuenta: se puede generar solo). */
 export function isEmptyBundleDraft(d: BundleDraft): boolean {
   const empty = emptyDraft();
-  // barcode se genera solo y buildStoreId/buildQty los pre-llena el asistente
-  // (tienda del usuario): no cuentan como "capturado".
-  const ignored: ReadonlySet<keyof BundleDraft> = new Set(["barcode", "buildStoreId", "buildQty"]);
+  // barcode se genera solo: no cuenta como "capturado".
+  const ignored: ReadonlySet<keyof BundleDraft> = new Set(["barcode"]);
   return (Object.keys(empty) as Array<keyof BundleDraft>).every((key) => {
     if (ignored.has(key)) return true;
     if (key === "components") return d.components.length === 0;
@@ -363,11 +342,11 @@ function firstValidationMessage(errors: unknown): string | null {
 }
 
 /**
- * Texto para el toast cuando falla armar/desarmar/guardar. Con `errors` de
+ * Texto para el toast cuando falla guardar, activar o borrar un paquete. Con `errors` de
  * validación gana el primer mensaje de campo (es el más concreto); si no, el
  * `message`; vacío → `fallback`.
  */
-export function assembleErrorText(err: unknown, fallback: string): string {
+export function bundleErrorText(err: unknown, fallback: string): string {
   if (typeof err === "object" && err !== null) {
     const e = err as { message?: unknown; errors?: unknown };
     const fieldMessage = firstValidationMessage(e.errors);

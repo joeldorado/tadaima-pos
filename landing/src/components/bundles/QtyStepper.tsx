@@ -11,7 +11,7 @@ interface QtyStepperProps {
   disabled?: boolean;
   /** Ancho del campo numérico (px). */
   inputWidth?: number;
-  /** Muestra "/ máx" junto al campo (armar/desarmar); en el picker sobra. */
+  /** Muestra "/ máx" junto al campo; en el picker sobra. */
   showMax?: boolean;
   testId?: string;
 }

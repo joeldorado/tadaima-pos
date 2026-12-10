@@ -131,7 +131,7 @@ delgados → `app/Services/`). Decisiones load-bearing:
 | **ADR-016** | **Cancelaciones con log + reverso de caja.** `POST /sales/{id}/cancel` y `POST /pre-sale-orders/{id}/cancel`: editan in-place, restauran stock (`InventoryMovement` type `devolucion`), reversan efectivo (`cash_movements` type `salida`) y guardan snapshot en `sale_cancellations`. Desde 2026-09-29 se devuelve lo **cobrado** (neto con descuento/aumento prorrateado por cantidad): `amount_refunded = total antes − total después`. Desde 2026-09-30 las ventas con **tarjeta** también se cancelan (del cajón sale solo la porción en efectivo; preventas con tarjeta y el `/return` viejo siguen bloqueados). |
 | ADR-016 (preventas, 2026-11-13) | El rollback de preventa deshace la **última entrega** registrada en `pre_sale_deliveries` y su pago, no «el último pago»; `full` se bloquea con partidas entregadas; las preventas **no restauran stock** (entregar nunca lo descuenta). Folios sin registro de entrega: el último pago es la liquidación salvo que sea el «Anticipo inicial». Invariante: pagado ≥ Σ total de partidas entregadas (`PreSaleOrderService::assertPaidCoversDelivered`). |
 | **ADR-017** | **Una caja por persona.** Cada usuario opera su propia sesión/corte; la caja se nombra `"{usuario} · {tienda}"`. Varios usuarios pueden tener caja abierta en la misma tienda a la vez. Corte = por persona (mismo user en 2 devices = 1 corte). |
-| **ADR-018** | **Paquetes como productos (2026-10-07).** Un paquete es `products.product_type='bundle'` + `product_bundle_items` + `bundle_assemblies`. Armar consume componentes (Exhibición y/o Bodega) y crea stock del paquete en Exhibición; vender descuenta solo el paquete. Costo del paquete = Σ costo componente × qty (null si falta alguno; fórmula en `App\Support\BundleCost`), refrescado al crear/editar/armar/desarmar **y cuando cambia el costo de una pieza** (2026-10-14: PUT `/products` y `/mangas`, `tadaima:homologar-costo-tomos` y `tadaima:import-macro` llaman `BundleCost::syncForComponents`; quien escriba `products.cost` por query builder también debe llamarlo, con la misma conexión). La composición y el borrado se bloquean mientras alguna fila de `inventory` del paquete sea ≠ 0. No se trasladan entre tiendas (2026-10-08). Ver tabla "Paquetes" en §5. |
+| **ADR-018** | **Paquetes como productos (2026-10-07), virtuales desde 2026-12-09.** Un paquete es `products.product_type='bundle'` + `product_bundle_items`. **No tiene stock propio ni se arma:** vender un paquete descuenta sus piezas de Exhibición (`CheckoutService` las expande y bloquea por pieza; 422 con el nombre del paquete y de la pieza que falta) y guarda lo que salió en `sale_item_bundle_components`, que usan cancelar, devolver y borrar el corte para regresarlo. «Se pueden vender» = `min floor(exh_i / qty_i)` (`App\Support\BundleStock`). `bundle_assemblies` queda como historial de los armados viejos (la migración `2026_12_09_000002` los desarmó). Costo del paquete = Σ costo componente × qty (null si falta alguno; fórmula en `App\Support\BundleCost`), refrescado al crear/editar **y cuando cambia el costo de una pieza** (2026-10-14: PUT `/products` y `/mangas`, `tadaima:homologar-costo-tomos` y `tadaima:import-macro` llaman `BundleCost::syncForComponents`; quien escriba `products.cost` por query builder también debe llamarlo, con la misma conexión). No se trasladan entre tiendas (2026-10-08) ni se apartan (2026-12-09). Ver tabla "Paquetes" en §5 y `../AGENTS.md` §Paquetes. |
 | Cobro mixto atómico (2026-11-17) | `POST /sales/mixed` → `App\Services\MixedCheckoutService`. Caja cobraba una mesa con folio cargado en tres llamadas (venta → preventa nueva → entrega del folio); cuando la última fallaba (folio ya entregado desde otra mesa) la venta ya estaba guardada. Lo mismo en la mesa sin folio con producto + preventa nueva (venta → folio nuevo sin cupo). Ahora es una sola transacción que envuelve a los servicios de siempre (cada uno abre la suya: savepoints), con 3 intentos: es la única que toma candados de catálogos de preventa Y de inventario, y ante un candado cruzado (deadlock) Postgres tumba a una sin guardar nada y Laravel la repite. **El `catch` de `DomainException` va FUERA de esa transacción** (en el controller): atraparla adentro confirmaría lo que ya se escribió. No tiene reglas propias: las de validación salen de `CheckoutRequest::saleLineRules`, `UpdatePreSaleOrderStatusRequest::deliveryRules` y `StorePreSaleOrderRequest::orderRules` (un solo lugar para los dos endpoints). `PreSaleOrderService` lanza `PreSaleOrderNotReadyException` (extiende `DomainException`: los endpoints viejos responden igual) para que el cobro mixto mande un código. |
 | Guard de precios | `CheckoutService` valida server-side que cada `price` coincida (±$0.01) con un nivel del catálogo del producto para esa tienda. Items `is_damaged=true` permiten precio manual. Para cobrar ARRIBA del catálogo existe el aumento por línea (`items.*.line_surcharge`, 2026-09-29): el `price` sigue siendo el de catálogo y el aumento va en `sale_items.surcharge_*`. |
 
@@ -291,7 +291,7 @@ al dar de alta una tienda (y existe la migración de backfill
 | GET | `/products/lookup` | `?code=` (+`?exclude_id=`) — productos que YA tienen ese código (exacto contra SKU o barcode, sin distinguir mayúsculas; máx 3, SKU primero). Aviso de duplicado en el alta |
 | GET | `/products/missing-cost/summary` | Contadores del modal "Productos sin Costo" por chip (`con_stock`, `exhibicion`, `bodega`, `todos`). Requiere `can_view_cost`; no-admin anclado a su tienda |
 | GET | `/products/{id}` | Detalle completo |
-| POST | `/products` · PUT `/products/{id}` · DELETE `/products/{id}` | CRUD. POST acepta `preloaded: true` (2026-12-04, igual en `POST /mangas`): marca el alta como precargada solo si quien lo manda es admin; de otro rol se ignora. La marca se quita sola con stock > 0 y `price_1` > 0 (`App\Support\PreloadedProduct`; ver «Precargados» en `../AGENTS.md` §5). DELETE = borrado físico con snapshot en `sale_items` (ADR-015); `ProductDeletionService` es la única puerta (apartados, componente de paquete y paquete con alguna fila de `inventory` ≠ 0 bloquean). Body opcional `expected: {stock_total, layaways, transfers_pending}` (lo que vio el modal): si cambió → 422 "vuelve a abrir la vista previa". Sin body sigue igual (app móvil) |
+| POST | `/products` · PUT `/products/{id}` · DELETE `/products/{id}` | CRUD. POST acepta `preloaded: true` (2026-12-04, igual en `POST /mangas`): marca el alta como precargada solo si quien lo manda es admin; de otro rol se ignora. La marca se quita sola con stock > 0 y `price_1` > 0 (`App\Support\PreloadedProduct`; ver «Precargados» en `../AGENTS.md` §5). DELETE = borrado físico con snapshot en `sale_items` (ADR-015); `ProductDeletionService` es la única puerta (apartados y componente de paquete bloquean). Body opcional `expected: {stock_total, layaways, transfers_pending}` (lo que vio el modal): si cambió → 422 "vuelve a abrir la vista previa". Sin body sigue igual (app móvil) |
 | GET | `/products/{product}/delete-preview` | **Vista previa antes de eliminar (2026-10-09).** Stock por tienda (Exhibición/Bodega, la del usuario primero), ventas que quedan, apartados, preventas, traslados pendientes, paquetes, promos, `warnings`/`force_warnings`, `blockers`/`force_blockers` y `counts` (se reenvían como `expected`). Mismo gate que el DELETE; sirve también para tomos |
 | GET | `/products/{product}/stock-history` | **Historial de stock (2026-11-19)**, también para tomos. `?store_id&warehouse_id&from&to&page&per_page` (`from`/`to` = día de negocio Tijuana, `per_page` máx 500, default 100). Respuesta: `{ data: [{ id, type, quantity, stock_delta, reference, notes, warehouse_id, warehouse{id,name,type,store_id,store_name}, user{id,name}, created_at }], pagination, current_stock: [{ warehouse_id, warehouse_name, warehouse_type, store_id, store_name, quantity }] }` (más nuevo primero; `current_stock` con los mismos filtros). Gerente/cajero: sin `store_id` = su tienda; otra tienda o almacén ajeno → 403; sin tienda asignada → 403. Admin: todas o la que elija. Sin costos. `ProductStockHistoryController` + `ProductStockHistoryService` |
 | GET | `/products/{product}/incoming-transfers` | **Traslados pendientes hacia la tienda con este producto (2026-12-07)**, también para tomos; aviso al subir stock a mano. `?store_id`. Array (máx. 20, más viejo primero) de `{ transfer_id, reference "TRASLADO-48", quantity, to_warehouse_id, to_store_id, to_store_name, from_store_id, from_store_name, requested_by, created_at }`. Gerente/cajero: su tienda (otra → 403; sin tienda → `[]`). Admin: todas o la que pida. Una consulta, solo lectura (`TransferController::incomingForProduct`) |
@@ -299,42 +299,38 @@ al dar de alta una tienda (y existe la migración de backfill
 | POST | `/products/{product}/images/upload` · POST `images` · DELETE `images/{image}` · PUT `images/reorder` | Imágenes |
 | GET | `/products/{product}/store-prices` · PUT/DELETE `store-prices/{store}` | Precios override por tienda |
 
-### Paquetes (`BundlesController`) — 2026-10-07
+### Paquetes (`BundlesController`) — 2026-10-07, virtuales desde 2026-12-09
 
 > Un paquete es una fila de `products` con `product_type='bundle'` (como los tomos con
-> `'manga'`): composición en `product_bundle_items`, bitácora en `bundle_assemblies`, stock
-> en `inventory`. Por eso Caja, cobro, cancelaciones, reportes e imágenes lo tratan como
-> un producto más (los **traslados NO**: ver "Reglas que lo protegen"). Lógica en
-> `App\Services\BundleService` (CRUD, armar,
-> desarmar) y `BundleAvailability` ("puedes armar N" por tienda); códigos en
-> `App\Support\BundleCodes` (SKU `PAQ-0001`, EAN-13 interno prefijo 200).
-> Definición global (todas las tiendas la ven), stock por tienda. Cualquier rol crea y arma/
-> desarma en SU tienda (`storeScopeError`); editar = admin/gerente (`adminOrManagerGateError`,
-> misma política que productos; `catalog_visible` además exige `catalogEditError`); borrar =
-> `canDeleteProductsError`. La UI esconde Editar/Activar y Borrar a quien no los tiene
-> (`bundlePermissions` en `landing/src/lib/permisos.ts`, 2026-10-14).
+> `'manga'`): composición en `product_bundle_items`. **No tiene stock propio**: se vende de sus
+> piezas en Exhibición (ADR-018). `bundle_assemblies` es solo el historial de armados viejos.
+> Lógica en `App\Services\BundleService` (CRUD), `BundleAvailability` / `App\Support\BundleStock`
+> («se pueden vender N» por tienda) y `App\Support\BundleSalePieces` (piezas de una venta);
+> códigos en `App\Support\BundleCodes` (SKU `PAQ-0001`, EAN-13 interno prefijo 200).
+> Definición global (todas las tiendas la ven). Cualquier rol crea; editar = admin/gerente
+> (`adminOrManagerGateError`, misma política que productos; `catalog_visible` además exige
+> `catalogEditError`); borrar = `canDeleteProductsError`. La UI esconde Editar/Activar y Borrar a
+> quien no los tiene (`bundlePermissions` en `landing/src/lib/permisos.ts`, 2026-10-14).
 
 | Método | Path | Notas |
 |---|---|---|
-| GET | `/bundles` | `?store_id=&search=&active=&bundle_kind=product\|manga&page=&per_page=` (máx 200; `product` incluye los viejos con `bundle_kind` NULL). Cada paquete trae `availability[]` por tienda permitida: `max_buildable`, stock del paquete (`stock_exhibicion`/`stock_bodega`) y por componente `stock_exhibicion`, `stock_bodega`, `max_from_combined`, `limiting`. Un stock negativo de un componente (ajuste viejo) se reporta como 0 y no presta piezas — exactamente lo que `assemble` acepta (2026-10-08) |
+| GET | `/bundles` | `?store_id=&search=&active=&bundle_kind=product\|manga&page=&per_page=` (máx 200; `product` incluye los viejos con `bundle_kind` NULL). Cada paquete trae `availability[]` por tienda permitida: `sellable` (lo que se puede vender con Exhibición) y por componente `stock_exhibicion`, `stock_bodega`, `max_from_exhibicion`, `limiting`. `max_buildable` y `stock_exhibicion` del paquete = `sellable` y `stock_bodega` = 0 (compatibilidad). Un stock negativo de una pieza cuenta como 0 |
 | POST | `/bundles` | `{ name, description?, sku?, barcode?, prices{price_1 requerido}, components[{product_id, quantity}] (≥2 distintos, sin paquetes anidados ni inactivos), catalog_visible?, bundle_kind?: product\|manga }`. SKU/barcode se generan si no vienen (`PAQ-0001` o `PAQT-0001` para tomos). `bundle_kind` (2026-11-30, default `product`) se fija al crear: `manga` acepta solo tomos y `product` rechaza tomos (`App\Support\BundleKind`) |
 | POST | `/bundles/preview` | `{ components[], store_id?, bundle_id? }` → `suggested_price_sum`, `cost_sum` (gateado), `availability[]`. Acepta desde 1 componente (el asistente lo consulta en vivo) |
-| GET | `/bundles/{id}` | Detalle + `availability` + últimas 20 `assemblies` |
-| PUT | `/bundles/{id}` | Admin/gerente. Datos/precios siempre; `components` solo si NINGUNA fila de `inventory` del paquete es ≠ 0 (`composition_locked`; una fila negativa en otra tienda también bloquea — `BundleService::stockLock`, 2026-10-08) |
-| DELETE | `/bundles/{id}` | Solo si ninguna fila de `inventory` es ≠ 0 (no la suma: +2 en A y −2 en B sigue bloqueando) y sin apartados; `snapshotAndDelete` (las ventas quedan) |
-| POST | `/bundles/{id}/assemble` | `{ store_id, quantity, notes?, sources?[{product_id, source: auto\|store\|bodega}] }`. `auto` (default) toma primero de Exhibición y lo que falte de Bodega; el paquete siempre cae en Exhibición. Movimientos `transferencia` con `reference PAQ-{id}` |
-| POST | `/bundles/{id}/disassemble` | `{ store_id, quantity, notes?, destination?: store\|bodega }` (default Exhibición) |
-| GET | `/bundles/{id}/assemblies` | Historial paginado (no-admin: su tienda) |
+| GET | `/bundles/{id}` | Detalle + `availability` + últimas 20 `assemblies` (historial viejo) |
+| PUT | `/bundles/{id}` | Admin/gerente. Datos, precios y `components` siempre (`composition_locked` siempre false: las ventas guardan su snapshot de piezas) |
+| DELETE | `/bundles/{id}` | Sin apartados; `snapshotAndDelete` (las ventas quedan). Sus piezas no se tocan |
+| POST | `/bundles/{id}/assemble` · `/disassemble` | **422** «Los paquetes ya no se arman: se venden directo de sus piezas en Exhibición.» (la ruta se queda para clientes viejos) |
+| GET | `/bundles/{id}/assemblies` | Historial paginado de armados viejos (no-admin: su tienda) |
 
-Reglas que lo protegen: `InventoryController::update`/`storeMovement`/`move` rechazan paquetes (su
-stock solo cambia armando/desarmando y vive en Exhibición); `ProductController::destroy`/`forceDestroy` y
+Reglas que lo protegen: `CheckoutService` vende el paquete de sus piezas y para el cobro si una pieza no
+alcanza; `InventoryController::update`/`storeMovement`/`move` rechazan paquetes (se ajustan sus piezas);
+`LayawayService` rechaza apartar un paquete; `ProductController::destroy`/`forceDestroy` y
 `MangaController::destroy` rechazan borrar un producto que es **componente** de un paquete
-(FK `restrictOnDelete`) o un paquete con alguna fila de `inventory` ≠ 0 (`BundleService::hasStock`);
-**`TransferService::create`/`complete` rechazan paquetes con 422** ("Los paquetes no se trasladan:
-desármalo aquí y ármalo en la otra tienda" — su stock vive en Exhibición y solo cambia armando/
-desarmando; un traslado lo dejaría atorado en Bodega u otra tienda; cancelar la solicitud sigue
-permitido); `/products` no crea ni re-tipa paquetes; `PurgeNoStockProductsCommand` los conserva;
-`tadaima:depurar-tomos` los deja fuera del universo y nunca borra ni desactiva un componente
+(FK `restrictOnDelete`); **`TransferService::create`/`complete` rechazan paquetes con 422** («traslada sus
+piezas»; cancelar la solicitud sigue permitido); `/products` no crea ni re-tipa paquetes, los lista en todas
+las tiendas con `stock_total` = se pueden vender y `bundle_components`; `PurgeNoStockProductsCommand` los
+conserva; `tadaima:depurar-tomos` los deja fuera del universo y nunca borra ni desactiva un componente
 (2026-10-08); `/products/stats` los separa en `total_bundles`.
 
 ### Mangas / Tomos (`MangaController`, `MangaInventoryController`)

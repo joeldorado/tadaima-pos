@@ -9,12 +9,12 @@ import { queryKeys } from "@/lib/queryKeys";
 import {
   MAX_QTY, addComponent, componentsSentence, removeComponent, setQuantity, toggleComponent, type BundleDraftComponent,
 } from "@/lib/bundleDraft";
-import { buildableSummary } from "@/lib/bundleMath";
+import { sellableSummary } from "@/lib/bundleMath";
 import { filterPickerPool, isPickable, kindCopy, pickerDisplayName, wrongKindMessage, type PickerCategoryFilter } from "@/lib/bundlePicker";
 import { findScannedProduct } from "@/lib/promoProductPicker";
 import { looksLikeProductCode } from "@/lib/scanGuards";
 import { AMBER, CARD_BG, CARD_BORDER, GREEN, POPUP_BG, TEXT_HI, TEXT_LO, TEXT_MD, fmtMoney, inputStyle, tint } from "@/components/promos/promoTokens";
-import { BuildablePill } from "./BundleAvailability";
+import { SellablePill } from "./BundleAvailability";
 import { BundleChosenList } from "./BundleChosenList";
 import { BundleProductTable } from "./BundleProductTable";
 import { pluralize } from "./bundleTokens";
@@ -46,7 +46,7 @@ const SEARCH_PER_PAGE = 20;
  * Paso 1 del asistente, en dos zonas: arriba la TABLA para elegir productos
  * (buscar, filtrar por categoría, marcar con el check o escanear) y abajo
  * "Cada paquete lleva", donde se dice cuántas PIEZAS de cada uno lleva un
- * paquete. Cuántos paquetes armar se decide en el paso 3.
+ * paquete. Al venderlo en Caja salen estas piezas de Exhibición.
  */
 export function BundleComponentPicker({
   components, onChange, storeId, storeName, availability, previewLoading, previewError, clientMax, scannerEnabled, kind = "product",
@@ -148,16 +148,16 @@ export function BundleComponentPicker({
   const buildable = (() => {
     if (components.length === 0) return null;
     if (storeId == null) {
-      if (availability.length > 0) return <span className="text-[14px] font-bold" style={{ color: TEXT_HI }}>Con el stock de hoy: {buildableSummary(availability)}</span>;
-      if (previewLoading) return <span className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Calculando cuántos puedes armar…</span>;
-      return <span className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Elige una tienda para ver cuántos puedes armar.</span>;
+      if (availability.length > 0) return <span className="text-[14px] font-bold" style={{ color: TEXT_HI }}>Con el stock de hoy: {sellableSummary(availability)}</span>;
+      if (previewLoading) return <span className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Calculando cuántos se pueden vender…</span>;
+      return <span className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Elige una tienda para ver cuántos se pueden vender.</span>;
     }
-    const max = storeRow ? storeRow.max_buildable : clientMax;
-    if (max == null) return <span className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Calculando cuántos puedes armar…</span>;
+    const max = storeRow ? storeRow.sellable : clientMax;
+    if (max == null) return <span className="text-[14px] font-semibold" style={{ color: TEXT_MD }}>Calculando cuántos se pueden vender…</span>;
     return (
       <span className="inline-flex flex-wrap items-center gap-2">
         <span className="text-[14px] font-bold" style={{ color: TEXT_HI }}>Con el stock de hoy:</span>
-        <BuildablePill max={max} {...(storeName ? { storeName } : {})} />
+        <SellablePill max={max} {...(storeName ? { storeName } : {})} />
         {!storeRow && <span className="text-[12px] font-semibold" style={{ color: TEXT_MD }}>{previewError ? "(estimado, sin servidor)" : "(estimado)"}</span>}
       </span>
     );
@@ -252,7 +252,7 @@ export function BundleComponentPicker({
           </p>
           {components.length > 0 && (
             <p className="text-[13px] font-semibold" style={{ color: TEXT_MD }}>
-              {pluralize(components.length, copy.one, copy.many)} · {pluralize(pieces, "pieza", "piezas")} · Suma: {fmtMoney(sum)} · Cuántos armar lo eliges en el paso 3.
+              {pluralize(components.length, copy.one, copy.many)} · {pluralize(pieces, "pieza", "piezas")} · Suma: {fmtMoney(sum)}
             </p>
           )}
         </div>

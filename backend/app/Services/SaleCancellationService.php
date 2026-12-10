@@ -18,6 +18,7 @@ use App\Models\SaleItem;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\BundleSalePieces;
 use App\Support\GiftAudit;
 use Illuminate\Support\Facades\DB;
 
@@ -161,7 +162,15 @@ class SaleCancellationService
                 // Restaurar stock en bodega de la tienda original. Si el
                 // producto fue ELIMINADO del catálogo (product_id NULL) no hay
                 // inventario que restaurar — el reembolso de dinero sí procede.
-                if ($item->product_id !== null) {
+                // Paquete (2026-12-09): regresan sus PIEZAS al almacén de donde
+                // salieron; el paquete no tiene stock propio.
+                $pieces = BundleSalePieces::forLine($item, $qtyToCancel);
+                if ($pieces !== null) {
+                    $bundleLabel = $item->product?->sku ?? $item->product_sku ?? "#{$item->product_id}";
+                    foreach ($pieces as $piece) {
+                        $this->restoreInventory($piece['product_id'], $sale->store_id, $piece['quantity'], $cancelledBy->id, "Cancelación venta #{$sale->id} · Paquete {$bundleLabel}", $piece['warehouse_id']);
+                    }
+                } elseif ($item->product_id !== null) {
                     $this->restoreInventory($item->product_id, $sale->store_id, $qtyToCancel, $cancelledBy->id, "Cancelación venta #{$sale->id}");
                 }
 
@@ -553,13 +562,15 @@ class SaleCancellationService
      * (`type='store'`, de donde se vendió); si por algún motivo no existe, cae
      * a la primera bodega activa de la tienda (defensa).
      */
-    private function restoreInventory(int $productId, ?int $storeId, float $quantity, int $userId, string $notes): void
+    private function restoreInventory(int $productId, ?int $storeId, float $quantity, int $userId, string $notes, ?int $warehouseId = null): void
     {
         if ($storeId === null) return; // venta sin tienda no debería pasar, defensa
 
         $warehouse = Warehouse::query()
             ->where('store_id', $storeId)
             ->where('active', true)
+            // Pieza de paquete: primero el almacén de donde salió (si sigue activo).
+            ->when($warehouseId !== null, fn ($q) => $q->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [$warehouseId]))
             // Preferir Exhibición (type='store') — el stock vuelve al front.
             ->orderByRaw("CASE WHEN type = 'store' THEN 0 ELSE 1 END")
             ->orderBy('id')

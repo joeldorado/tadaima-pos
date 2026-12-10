@@ -93,6 +93,13 @@ class ProductLightResource extends JsonResource
                 fn () => \App\Support\BundleKind::normalize($this->bundle_kind),
             ),
 
+            // Paquetes virtuales (2026-12-09): sus piezas con el stock de Exhibición de
+            // la tienda. `stock_total` ya es cuántos paquetes salen de ellas.
+            'bundle_components' => $this->when(
+                $this->product_type === \App\Models\Product::TYPE_BUNDLE && is_array($this->bundle_components ?? null),
+                fn () => $this->bundle_components,
+            ),
+
             // Indica si el producto tiene costo capturado (> 0). No expone el
             // monto: lo ven todos los roles, solo para mostrar warnings en el
             // wizard de paquetes cuando un componente no tiene costo.

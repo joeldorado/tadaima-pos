@@ -420,7 +420,7 @@
         "blocks": [
           {
             "kind": "prose",
-            "text": "Administración → Actividad junta en una sola línea de tiempo los movimientos de stock (ajustes, ventas, entradas, traslados, devoluciones, armado de paquetes) y la bitácora del sistema (productos creados, editados o borrados, cancelaciones, cortes borrados, cambios de método de pago). Cada renglón dice cuándo, quién, qué, con qué producto y en qué tienda."
+            "text": "Administración → Actividad junta en una sola línea de tiempo los movimientos de stock (ajustes, ventas, entradas, traslados, devoluciones, armados viejos de paquetes) y la bitácora del sistema (productos creados, editados o borrados, cancelaciones, cortes borrados, cambios de método de pago). Cada renglón dice cuándo, quién, qué, con qué producto y en qué tienda."
           },
           {
             "kind": "callout",
