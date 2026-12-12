@@ -7,10 +7,12 @@ import { ThemeProvider } from '@/contexts/ThemeContext'
 import { router } from '@/router'
 import { localStorageTokenStorage } from '@/lib/tokenStorage'
 import { queryClient, queryPersister } from '@/lib/queryClient'
+import { buildPersistOptions, currentBuildId } from '@/lib/queryPersist'
 import { AppToaster } from '@/components/AppToaster'
 import { CrashScreen } from '@/components/CrashScreen'
 
-const ONE_DAY_MS = 24 * 60 * 60_000
+// Caché guardado por versión: un build nuevo no lee lo que guardó el anterior.
+const PERSIST_OPTIONS = buildPersistOptions(queryPersister, currentBuildId())
 
 interface ErrorBoundaryState { error: Error | null }
 
@@ -28,7 +30,7 @@ function App(): React.JSX.Element {
     <ErrorBoundary>
       <PersistQueryClientProvider
         client={queryClient}
-        persistOptions={{ persister: queryPersister, maxAge: ONE_DAY_MS }}
+        persistOptions={PERSIST_OPTIONS}
       >
         <ThemeProvider>
           <AuthProvider storage={localStorageTokenStorage}>
