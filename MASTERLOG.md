@@ -4,6 +4,21 @@
 
 ---
 
+### Sesión 2026-12-11 — Paquetes tronaba con datos guardados de la versión anterior; el caché del navegador ahora es por versión (PR #150) — rev tadaima-00200-zon
+
+**Origen:** Tadaima Tijuana mandó la pantalla «Algo falló en esta pantalla» al entrar a Paquetes («Cannot read properties of undefined (reading 'toLocaleString')»). Joel pensó en un asset faltante, pidió revisar logs, repararlo y un QA de más casos; aprobó el plan y el deploy.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00198-juf`. Sin migraciones ni cambios de backend. Al regresar, las PCs con la lista de paquetes guardada desde antes del 9-dic volverían a tronar en Paquetes.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00198-juf=100 --project tadaimapos --region us-east1`
+
+- **Causa:** no era un asset ni un import (los 11 JS/CSS de prod en 200, `check:names` ✓). PR #149 agregó `availability[].sellable`; el servidor lo manda siempre, pero la lista de paquetes guardada en el navegador (caché de React Query en IndexedDB, 24 h, sin `buster`) desde antes del deploy no lo trae. La pantalla tronaba al pintar esa copia (`SellablePill`), antes de que la consulta se suscribiera y pidiera datos nuevos, así que recargar repetía el fallo.
+- **Alcance:** `client_error` en `system_logs`: 4 veces el 11-dic, todas en `/paquetes`, en 2 PCs (Caja Principal Centro ×3 en 5 minutos, Mario ×1). Ninguna otra pantalla ha tronado desde el 8-dic. Caja y cobros no se afectaron.
+- **Arreglo:** cada build lleva un id (`__APP_BUILD__`, `landing/vite.config.ts`) que viaja como `buster` del caché guardado: una versión nueva descarta lo que guardó la anterior. `CrashScreen` tira al aparecer la copia guardada y las consultas sin lector, y «Recargar» espera esa limpieza (tope 1.5 s); no usa `queryClient.clear()` para no quitarle datos a otra pestaña por BroadcastChannel. Lógica en `landing/src/lib/queryPersist.ts`; regla nueva en `AGENTS.md` §5 Frontend.
+- **Validación:** vitest 1,238 ✓ (7 nuevas, el `buster` contra la librería real); `check:names` ✓; type-check 444 = 444; `vite build` ✓; revisión de código sin hallazgos críticos ni altos. Navegador local: con el código de prod y el caché sin `sellable`, mismo error y se repite al recargar; con el arreglo, caché de otra versión → Paquetes abre, y caché envenenado de la misma versión → truena una vez, «Recargar» lo saca y el carrito sigue. Prueba de actualización: caché llenado con la versión anterior (`3b06a5c`, 19 pantallas, 50 consultas) leído por el código de prod → solo truena Paquetes; con el arreglo, ninguna. Candidata y dominio: `/`, `/login`, `/caja`, `/paquetes` y `/tadaimaus/` 200, API 401 sin token, id de build en el bundle (`index-C9lPPixX.js`), «Nothing to migrate», sin errores ni 5xx tras promover.
+- **Consecuencia aceptada:** después de cada deploy, la primera carga de cada PC vuelve a bajar los datos (ya no arranca con la copia guardada).
+- **Pendientes:** que Centro y Mario recarguen y confirmen que Paquetes abre. Sin test de componente para `CrashScreen` (probado en navegador). La prueba de actualización en local usó pocos datos (7 productos, 1 paquete).
+- **En prod 2026-12-11 (Tijuana).**
+
 ### Sesión 2026-12-09 — Paquetes virtuales: vender un paquete descuenta sus piezas (PR #149) — rev tadaima-00198-juf
 
 **Origen:** Joel (2026-12-09): «quien manda es el artículo, no el paquete». En la tienda arman los combos al vuelo sin mover piezas; la misma pieza se vende suelta o en paquete.
