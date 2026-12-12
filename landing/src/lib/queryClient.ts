@@ -2,8 +2,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister'
 import { broadcastQueryClient } from '@tanstack/query-broadcast-client-experimental'
 import { get, set, del } from 'idb-keyval'
-
-const ONE_DAY_MS = 24 * 60 * 60_000
+import { PERSIST_MAX_AGE_MS } from '@/lib/queryPersist'
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -11,7 +10,7 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       // gcTime must be >= persist maxAge or persisted data is garbage-collected
       // before it can be restored. We persist for 24h, so gcTime matches.
-      gcTime: ONE_DAY_MS,
+      gcTime: PERSIST_MAX_AGE_MS,
       // Sin recarga al volver a la ventana (Joel 2026-10-02): los datos se
       // cargan al entrar a la pantalla y con el botón «Actualizar».
       refetchOnWindowFocus: false,

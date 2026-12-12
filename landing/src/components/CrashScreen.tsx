@@ -12,12 +12,19 @@ import {
   shouldReportCrash,
   type CrashHint,
 } from '@/lib/crashReport'
+import { queryClient, queryPersister } from '@/lib/queryClient'
+import { dropPersistedCache } from '@/lib/queryPersist'
 
 /**
  * Pantalla que ve el usuario cuando una pantalla truena (2026-12-08). Reemplaza la
  * pantalla de desarrollador de React Router («Unexpected Application Error!») y el
  * stack crudo del ErrorBoundary de App. Colores fijos: también se pinta fuera del
  * ThemeProvider. Reglas y textos del log en `lib/crashReport.ts`.
+ *
+ * Al aparecer tira la copia de datos guardada en el navegador y las consultas que
+ * ninguna pantalla está leyendo (2026-12-11): si la pantalla tronó por datos
+ * guardados, la consulta nunca llega a pedir nuevos y recargar repetiría el fallo.
+ * El carrito no vive ahí (zustand + localStorage).
  */
 
 const LAST_REPORT_KEY = 'tadaima-crash-last'
@@ -35,8 +42,21 @@ const HINT_TEXT: Record<CrashHint, string> = {
   'stale-version': 'Hay una versión nueva del sistema. Recarga para usarla.',
 }
 
+/** Tope de espera de la limpieza del caché antes de recargar de todos modos. */
+const CACHE_DROP_TIMEOUT_MS = 1500
+
+function dropCache(): Promise<void> {
+  return dropPersistedCache(queryClient, queryPersister)
+}
+
+/** Recarga cuando el caché ya se limpió (o al vencer el tope: recargar nunca se queda colgado). */
 function reload(): void {
-  window.location.reload()
+  const timeout = new Promise<void>(resolve => {
+    window.setTimeout(resolve, CACHE_DROP_TIMEOUT_MS)
+  })
+  void Promise.race([dropCache(), timeout]).then(() => {
+    window.location.reload()
+  })
 }
 
 /** Manda el error a la bitácora una vez por ventana (solo con sesión: POS, no catálogo). */
@@ -121,6 +141,11 @@ export function CrashScreen({ error, pathname = window.location.pathname }: Cras
   useEffect(() => {
     reportCrash(error, pathname)
   }, [error, pathname])
+
+  // También cubre F5: el caché se limpia al aparecer la pantalla, no solo con el botón.
+  useEffect(() => {
+    void dropCache()
+  }, [])
 
   return (
     <ScreenShell title="Algo falló en esta pantalla">

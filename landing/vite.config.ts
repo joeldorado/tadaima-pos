@@ -4,7 +4,16 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
 
-export default defineConfig({
+// Id único por build. El caché de React Query guardado en el navegador lo lleva como
+// `buster` (lib/queryPersist.ts): cada deploy descarta lo que guardó el anterior, así
+// un campo nuevo del API nunca se lee de datos viejos. En dev es fijo para no perder
+// el caché en cada recarga.
+const buildId = (command: string): string => (command === 'build' ? Date.now().toString(36) : 'dev')
+
+export default defineConfig(({ command }) => ({
+  define: {
+    __APP_BUILD__: JSON.stringify(buildId(command)),
+  },
   plugins: [
     tailwindcss(),
     react(),
@@ -56,4 +65,4 @@ export default defineConfig({
   server: {
     port: 5173,
   },
-})
+}))

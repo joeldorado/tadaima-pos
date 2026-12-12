@@ -769,6 +769,23 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     sesión y una vez por minuto por error. Lógica pura en `landing/src/lib/crashReport.ts`.
   - Cuando la tienda mande una pantalla de error: primero busca el `client_error` de esa hora y revisa en
     `sales` si la venta quedó, antes de pensar en un import.
+- **El caché guardado en el navegador es por versión** (2026-12-11, Paquetes en Caja Centro y en la PC de
+  Mario: «Cannot read properties of undefined (reading 'toLocaleString')»). No era un import ni un asset: el
+  deploy de paquetes virtuales agregó `availability[].sellable` y las PCs con la lista de paquetes guardada
+  desde antes (caché de React Query en IndexedDB, `tadaima-rq-cache`) pintaban esa copia sin el campo. La
+  pantalla tronaba al pintar, la consulta nunca llegaba a pedir datos nuevos y recargar repetía el fallo.
+  - Cada build lleva un id (`__APP_BUILD__`, `landing/vite.config.ts`) que viaja como `buster` del caché
+    guardado (`landing/src/lib/queryPersist.ts`, puro y con tests): al cargar una versión nueva se descarta lo
+    que guardó la anterior y todo se pide fresco. No quites el `buster` ni lo dejes fijo.
+  - La pantalla de error (`CrashScreen`) tira al aparecer la copia guardada y las consultas que ninguna
+    pantalla está leyendo, así «Recargar» o F5 arrancan con datos frescos. No uses `queryClient.clear()` ahí:
+    se avisa a las otras pestañas y le quitaría datos a una Caja sana. El carrito no vive ahí (zustand +
+    localStorage).
+  - Esto no cubre una pestaña que se quedó abierta durante el deploy: sigue con el código viejo contra el
+    servidor nuevo hasta que recarga. Por eso el API conserva los campos viejos un tiempo (como hizo
+    `max_buildable` y `stock_exhibicion` en paquetes).
+  - Cuando llegue un `client_error` que solo pasa en algunas PCs y se repite al recargar, piensa primero en
+    datos guardados; se reproduce en local quitando el campo de `tadaima-rq-cache` en IndexedDB.
 
 ---
 
