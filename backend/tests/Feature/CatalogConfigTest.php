@@ -237,17 +237,19 @@ class CatalogConfigTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_admin_si_escribe_llaves_catalog_y_cajero_conserva_otras(): void
+    public function test_admin_si_escribe_llaves_catalog_y_cajero_no_escribe_otras(): void
     {
         $this->actingAs($this->admin)
             ->putJson('/api/v1/settings', ['catalog_theme' => 'muertos'])
             ->assertOk();
         $this->assertDatabaseHas('system_settings', ['key' => 'catalog_theme', 'value' => 'muertos']);
 
-        // Llave NO catalog_* conserva el comportamiento actual (sin gate nuevo).
+        // Desde 2026-12-14 una llave que no es catalog_* ni exchange_rate es solo admin
+        // (ver SettingsWriteGateTest).
         $this->actingAs($this->cajero)
             ->putJson('/api/v1/settings', ['ui_pref_demo' => '1'])
-            ->assertOk();
+            ->assertForbidden();
+        $this->assertDatabaseMissing('system_settings', ['key' => 'ui_pref_demo']);
     }
 
     public function test_batch_rechaza_valores_gigantes(): void

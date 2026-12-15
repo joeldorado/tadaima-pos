@@ -657,6 +657,10 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   un test de rol cruzado (gerente de la tienda A → 403 en la tienda B). La configuración
   de tiendas, bodegas y terminales es solo admin (`adminOnlyError()`). Clientes,
   categorías y proveedores son globales a propósito.
+- **`/settings` (2026-12-14):** escribir una llave es solo admin, salvo `exchange_rate`
+  (cualquier rol, autorizado por Pier) y `catalog_*` (admin o `can_edit_catalog`). Antes
+  un cajero podía escribir `price_permissions` o `maintenance_mode` desde el API. Lista
+  en `SystemSettingController::OPEN_KEYS`; detalle en `backend/AGENTS.md` §5.
 - **Costos y utilidad** solo para admin o usuarios con `can_view_cost`. El gerente NO
   lo tiene por default y no se enciende solo por rol. Gatea en Resources **y** en UI.
 - Un gerente gestiona usuarios solo de su tienda y nunca crea ni promueve admins.

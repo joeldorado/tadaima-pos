@@ -452,8 +452,9 @@ conserva; `tadaima:depurar-tomos` los deja fuera del universo y nunca borra ni d
 
 | Método | Path | Notas |
 |---|---|---|
-| GET | `/settings` · PUT `/settings` | Mapa clave→valor / actualización batch |
+| GET | `/settings` · PUT `/settings` | Mapa clave→valor / actualización batch. Leer: cualquier rol |
 | GET/PUT | `/settings/{key}` | Una clave (ej. `points_multiplier`) |
+| PUT | `/settings` · `/settings/{key}` — **quién escribe** | Desde 2026-12-14 (`SystemSettingController::writeGateError`): `exchange_rate` cualquier rol (lista `OPEN_KEYS`); `catalog_*` admin o `can_edit_catalog`; **cualquier otra llave solo admin** (403, `adminOnlyError`): `price_permissions`, `maintenance_mode`, `app_name`, `currency`, `timezone`, etc. En lote, una sola llave sin permiso rechaza todo el lote y no guarda nada. Antes cualquier usuario autenticado escribía cualquier llave que no fuera `catalog_*` (un cajero podía darse permisos de precio). Una llave nueva que deba escribir un no-admin se agrega a `OPEN_KEYS` con su test en `SettingsWriteGateTest` |
 | PUT | `/settings/exchange_rate` | Tipo de cambio global (2026-12-14): cualquier rol; rango $5–$50, 2 decimales, log `settings.exchange_rate_changed` y aviso `{rate}` evento `exchange_rate` al canal `stock:store:{id}` de cada tienda (`App\Support\ExchangeRateSetting`). Las mismas reglas en el `PUT /settings` en lote. `/realtime/token` trae `exchange_rate_event` |
 | GET/POST | `/logs` | Auditoría de mutaciones (entity_type + entity_id + meta JSON). GET solo admin (2026-10-29); POST abierto (telemetría QZ) |
 | GET | `/activity` | **Solo admin (2026-10-29).** Feed unificado `inventory_movements` + `system_logs`, paginado en servidor: `?from&to` (día negocio; máx 92 días salvo producto/usuario/dates), `?dates=a,b`, `?product_ids[]`/`product_id`, `?user_id`, `?store_id` (movimientos y regalos), `?group=stock,venta…`, `?action` (`mov.<tipo>` o action de log), `?search`, `?include_noise=1`, `?per_page` (≤200). Evento: `{id "mov:1"|"log:2", at, user, group, action, title, product{deleted}, store, warehouse, qty_delta, stock_before/after, reference, meta}`. `ActivityFeedService` + `App\Support\ActivityGroups` |

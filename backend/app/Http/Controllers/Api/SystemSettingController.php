@@ -11,6 +11,15 @@ use Illuminate\Http\Request;
 class SystemSettingController extends Controller
 {
     /**
+     * Llaves que cualquier rol puede escribir (2026-12-14). Todo lo demás es solo
+     * admin, salvo `catalog_*` (admin o `can_edit_catalog`). Antes cualquier usuario
+     * autenticado escribía cualquier llave: un cajero podía darse permisos de precio
+     * (`price_permissions`) o prender `maintenance_mode` desde el API.
+     *  - `exchange_rate`: autorizado por Pier; sus reglas viven en ExchangeRateSetting.
+     */
+    private const OPEN_KEYS = [ExchangeRateSetting::KEY];
+
+    /**
      * GET /settings
      * Returns all settings for the authenticated user's company as a key→value map.
      */
@@ -57,9 +66,7 @@ class SystemSettingController extends Controller
             'value' => ['present', 'nullable', 'string', 'max:5000'],
         ]);
 
-        // Las llaves catalog_* controlan el Catálogo Online público — solo
-        // admin o usuarios con can_edit_catalog (Catálogo v3, hardening).
-        if (str_starts_with($key, 'catalog_') && ($resp = $this->catalogEditError())) {
+        if ($resp = $this->writeGateError([$key])) {
             return $resp;
         }
 
@@ -108,10 +115,8 @@ class SystemSettingController extends Controller
             return $this->error('El body no puede estar vacío.', 422);
         }
 
-        // Hardening Catálogo v3: escrituras a llaves catalog_* requieren
-        // permiso de edición de catálogo. Otras llaves conservan su gating.
-        $touchesCatalog = collect($payload)->keys()->contains(fn ($k) => str_starts_with((string) $k, 'catalog_'));
-        if ($touchesCatalog && ($resp = $this->catalogEditError())) {
+        // Todo el lote o nada: una sola llave sin permiso rechaza el lote completo.
+        if ($resp = $this->writeGateError(array_keys($payload))) {
             return $resp;
         }
 
@@ -151,6 +156,33 @@ class SystemSettingController extends Controller
             ->mapWithKeys(fn ($s) => [$s->key => $s->value]);
 
         return $this->success($all, count($payload) . ' configuración(es) guardada(s).');
+    }
+
+    /**
+     * Quién escribe qué: `catalog_*` → admin o can_edit_catalog (Catálogo v3);
+     * OPEN_KEYS → cualquier rol; el resto → solo admin (403).
+     *
+     * @param  array<int|string>  $keys
+     */
+    private function writeGateError(array $keys): ?JsonResponse
+    {
+        $keys = array_map('strval', $keys);
+
+        $touchesCatalog = false;
+        $touchesAdminOnly = false;
+        foreach ($keys as $key) {
+            if (str_starts_with($key, 'catalog_')) {
+                $touchesCatalog = true;
+            } elseif (! in_array($key, self::OPEN_KEYS, true)) {
+                $touchesAdminOnly = true;
+            }
+        }
+
+        if ($touchesAdminOnly && ($resp = $this->adminOnlyError())) {
+            return $resp;
+        }
+
+        return $touchesCatalog ? $this->catalogEditError() : null;
     }
 
     private function currentValue(int $companyId, string $key): ?string
