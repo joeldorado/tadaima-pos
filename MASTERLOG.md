@@ -4,6 +4,21 @@
 
 ---
 
+### Sesión 2026-12-14 — Cualquier rol actualiza el tipo de cambio global desde Caja, con aviso (PR #152) — rev tadaima-00202-but
+
+**Origen:** Joel: Pier autorizó que cualquiera actualice el tipo de cambio, con warning, y que se actualice solo en todas las cajas (Supabase en vivo).
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00200-zon`. Sin migraciones. Al regresar, el botón de ajustes de Caja vuelve a cambiar solo el TC de esa pantalla y el servidor deja de validar rango y de registrar el cambio.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00200-zon=100 --project tadaimapos --region us-east1`
+
+- **Decisión:** AUTORIZADO POR PIER (2026-12-14). El TC (`system_settings.exchange_rate`) es uno para todas las tiendas; cualquier rol lo cambia desde Caja (Efectivo → botón de ajustes). Antes ese botón solo cambiaba el TC de esa pantalla y el global lo ponía el admin en Configuración.
+- **Aviso:** `ExchangeRateEditor` dice que aplica a todas las tiendas y cajas, que queda con su nombre y que las ventas cobradas no cambian; un salto de más de 5% pide confirmar dos veces (`landing/src/lib/exchangeRate.ts`, con tests).
+- **Servidor:** `App\Support\ExchangeRateSetting`: rango $5–$50, 2 decimales, log `settings.exchange_rate_changed` en Actividad (grupo Config, antes → después). Aplica en `PUT /settings/exchange_rate` y en el lote de Configuración.
+- **En vivo:** al guardar, `realtime.send` de `{rate}` al canal `stock:store:{id}` de cada tienda (evento `exchange_rate`), en un viaje y sin trigger nuevo; si falla se traga. Caja lo escribe en caché (`useStockRealtime` → `lib/exchangeRateCache.ts`) y avisa con toast. **Realtime sigue APAGADO** (faltan `SUPABASE_REALTIME_*` y el JWT secret): mientras tanto las cajas toman el TC al abrir caja, el editor del TC o la calculadora de dólares, o al recargar.
+- **Validación:** phpunit 1,177 ✓; Postgres 17 local ✓ (aviso a cada tienda de la empresa y no a otra; si el aviso falla el TC se guarda igual); vitest 1,218 ✓; `check:names` ✓; sin errores nuevos de tsc. Navegador local como cajero: aviso, confirmación con 17.50 → 27.50, guardado 17.50 → 18.20 con log, y la calculadora de dólares tomó un TC cambiado desde otra caja. Candidata y dominio: `/`, `/login`, `/caja`, `/tadaimaus/` 200, API 401 sin token, bundle `index-BJ4qCuoq.js` con el editor nuevo, sin errores ni 5xx tras promover.
+- **Pendientes:** prueba en tienda; aviso en vivo entre dos cajas cuando se encienda Realtime. Visto de paso (preexistente, en otra sesión): `/settings` deja a cualquier rol escribir cualquier llave no `catalog_*` (p. ej. `price_permissions`, `maintenance_mode`).
+- **En prod 2026-12-15 (Tijuana).**
+
 ### Sesión 2026-12-11 — Paquetes tronaba con datos guardados de la versión anterior; el caché del navegador ahora es por versión (PR #150) — rev tadaima-00200-zon
 
 **Origen:** Tadaima Tijuana mandó la pantalla «Algo falló en esta pantalla» al entrar a Paquetes («Cannot read properties of undefined (reading 'toLocaleString')»). Joel pensó en un asset faltante, pidió revisar logs, repararlo y un QA de más casos; aprobó el plan y el deploy.
