@@ -4,6 +4,19 @@
 
 ---
 
+### Sesión 2026-12-15 — `/settings`: solo el admin escribe configuración, salvo tipo de cambio y catálogo (PR #154) — rev tadaima-00204-for
+
+**Origen:** hueco visto de paso en la sesión del tipo de cambio: cualquier usuario autenticado podía escribir por API cualquier llave de `/settings` que no fuera `catalog_*` (p. ej. `price_permissions` para darse permisos de precio, o `maintenance_mode`). Joel aprobó cerrarlo y desplegarlo.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00202-but`. Sin migraciones. Al regresar, cajero y gerente vuelven a poder escribir cualquier llave no `catalog_*` desde el API.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00202-but=100 --project tadaimapos --region us-east1`
+
+- **Regla nueva** (`SystemSettingController::writeGateError`): `exchange_rate` cualquier rol (`OPEN_KEYS`, autorizado por Pier); `catalog_*` admin o `can_edit_catalog` (igual que antes); cualquier otra llave solo admin (403). En lote, una llave sin permiso rechaza todo el lote y no guarda nada. Una llave nueva que deba escribir un no-admin se agrega a `OPEN_KEYS` con su test.
+- **Sin cambio en pantallas:** Configuración y Administración → Permisos ya eran solo admin en la web; Caja solo escribe `exchange_rate`.
+- **Validación:** phpunit 1,189 ✓ (nuevo `SettingsWriteGateTest`; `CatalogConfigTest` ahora espera 403 para el cajero). Candidata y dominio: `/`, `/login`, `/caja`, `/tadaimaus/` 200, `PUT /settings/{key}` sin token 401, sin errores ni 5xx tras promover. El 403 de un cajero real no se probó en prod (no se usan cuentas reales para QA); lo cubren los tests.
+- **Pendiente aparte:** Supabase Realtime sigue APAGADO; falta que Joel suba el JWT secret (`supabase-realtime-jwt-secret`, sin salto de línea).
+- **En prod 2026-12-15 (Tijuana).**
+
 ### Sesión 2026-12-14 — Cualquier rol actualiza el tipo de cambio global desde Caja, con aviso (PR #152) — rev tadaima-00202-but
 
 **Origen:** Joel: Pier autorizó que cualquiera actualice el tipo de cambio, con warning, y que se actualice solo en todas las cajas (Supabase en vivo).
