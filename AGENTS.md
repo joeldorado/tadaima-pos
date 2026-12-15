@@ -187,9 +187,9 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     Aplica en `PUT /settings/exchange_rate` y en el `PUT /settings` en lote.
   - **En vivo:** al guardar, el servidor manda `{rate}` con `realtime.send` al canal de cada tienda
     (`stock:store:{id}`, evento `exchange_rate`, un solo viaje y sin trigger nuevo; si falla, se traga). Caja lo
-    escribe en el caché (`useStockRealtime` → `lib/exchangeRateCache.ts`) y avisa con un toast. **Mientras
-    Realtime siga apagado** (faltan las variables `SUPABASE_REALTIME_*`), las cajas lo toman al abrir caja, al
-    abrir el editor del TC o la calculadora de dólares, o al recargar.
+    escribe en el caché (`useStockRealtime` → `lib/exchangeRateCache.ts`) y avisa con un toast. Realtime está
+    **encendido desde 2026-12-15** (rev `tadaima-00206-tat`). Si se cae la conexión, las cajas igual lo toman al
+    abrir caja, al abrir el editor del TC o la calculadora de dólares, o al recargar.
   - El dinero cobrado no depende de este valor: cada venta y pago de preventa guarda su `exchange_rate`.
 - **Dólares + pesos en preventas (2026-12-07, pedido de Joel; Ruben lo valida).** Dólares y pesos
   en el mismo cobro valen igual en productos, tomos, anticipos, liquidaciones de folio y mesas que
@@ -725,9 +725,12 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     política de INSERT (ningún cliente manda mensajes). **No uses Postgres Changes**: exigiría dar SELECT de las
     tablas a claves públicas y el repo es público. Las tablas siguen sin permisos para `anon`/`authenticated`:
     ese token no lee datos. No le des permisos a `authenticated` sobre tablas del POS.
-  - **Config (Cloud Run):** `SUPABASE_REALTIME_URL`, `SUPABASE_REALTIME_KEY` (llave publicable) y
-    `SUPABASE_REALTIME_JWT_SECRET` (Secret Manager). Si falta una, el endpoint responde `enabled: false` y Caja
-    sigue como antes, con «Actualizar».
+  - **Config (Cloud Run), ENCENDIDO desde 2026-12-15 (rev `tadaima-00206-tat`):** `SUPABASE_REALTIME_URL`,
+    `SUPABASE_REALTIME_KEY` (llave publicable `sb_publishable_…`) y `SUPABASE_REALTIME_JWT_SECRET` (Secret Manager
+    `supabase-realtime-jwt-secret:latest`, el JWT secret legado de Supabase, sin salto de línea; la cuenta de
+    servicio de Cloud Run tiene `secretAccessor`). Si falta una, el endpoint responde `enabled: false` y Caja sigue
+    como antes, con «Actualizar». **Apagar** sin tocar código: regresar a una revisión sin esas variables o
+    `gcloud run services update tadaima --remove-env-vars SUPABASE_REALTIME_URL --project tadaimapos --region us-east1`.
   - **Web:** `useStockRealtime` (montado en `Layout`) → `lib/stockRealtimeClient.ts` (conexión, token que se
     renueva solo) → `lib/stockRealtime.ts` (puro, con tests): parcha las consultas LIGERAS de la tienda y marca
     como viejas las demás; no re-consulta por aviso (N cajas × N ventas pegarían al pool, regla 13). Solo pide la
