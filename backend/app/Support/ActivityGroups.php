@@ -114,6 +114,7 @@ final class ActivityGroups
         'terminal.deleted'            => ['config',    'Terminal eliminada'],
         'payment_method.created'      => ['config',    'Método de pago creado'],
         'payment_method.updated'      => ['config',    'Método de pago editado'],
+        'settings.exchange_rate_changed' => ['config', 'Tipo de cambio actualizado'],
         'supplier.created'            => ['config',    'Proveedor creado'],
         'supplier.updated'            => ['config',    'Proveedor editado'],
         'supplier.deleted'            => ['config',    'Proveedor eliminado'],

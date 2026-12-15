@@ -208,7 +208,7 @@
           },
           {
             "kind": "prose",
-            "text": "El tipo de cambio es la referencia global que ven todas las cajas para los pagos en dólares — mantenlo al día."
+            "text": "El tipo de cambio es la referencia global que ven todas las cajas para los pagos en dólares. Desde diciembre de 2026 también lo puede actualizar cualquier cajero o gerente desde Caja (con aviso); cada cambio queda en Administración → Actividad, grupo Config."
           },
           {
             "kind": "callout",

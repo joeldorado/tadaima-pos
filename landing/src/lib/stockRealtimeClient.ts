@@ -7,6 +7,7 @@
 import { getRealtimeCredentials } from "@tadaima/api";
 import type { RealtimeCredentials } from "@tadaima/api";
 import { parseStockEvent, type StockEvent } from "@/lib/stockRealtime";
+import { EXCHANGE_RATE_EVENT, parseExchangeRateEvent } from "@/lib/exchangeRate";
 
 export type StockLiveStatus = "off" | "connecting" | "live" | "offline";
 
@@ -23,11 +24,13 @@ export interface StockChannelOptions {
   onStatus: (status: StockLiveStatus) => void;
   /** Cada vez que el canal queda suscrito (también al reconectar). */
   onSubscribed: () => void;
+  /** Alguien cambió el tipo de cambio global (2026-12-14). */
+  onExchangeRate?: (rate: number) => void;
 }
 
 /** Abre el canal y devuelve cómo cerrarlo. Sin configuración devuelve un cierre vacío. */
 export async function connectStockChannel(options: StockChannelOptions): Promise<() => void> {
-  const { storeId, onEvents, onStatus, onSubscribed } = options;
+  const { storeId, onEvents, onStatus, onSubscribed, onExchangeRate } = options;
 
   const first = await getRealtimeCredentials();
   if (!first.enabled || (first.store_id !== null && first.store_id !== storeId)) {
@@ -71,6 +74,10 @@ export async function connectStockChannel(options: StockChannelOptions): Promise
       if (!event) return;
       buffer.push(event);
       timer ??= setTimeout(flush, FLUSH_MS);
+    })
+    .on("broadcast", { event: credentials.exchange_rate_event ?? EXCHANGE_RATE_EVENT }, message => {
+      const rate = parseExchangeRateEvent((message as { payload?: unknown }).payload);
+      if (rate !== null) onExchangeRate?.(rate);
     });
 
   onStatus("connecting");

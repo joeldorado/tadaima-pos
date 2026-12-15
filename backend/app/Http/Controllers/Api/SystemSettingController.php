@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\SystemSetting;
+use App\Support\ExchangeRateSetting;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -63,11 +64,28 @@ class SystemSettingController extends Controller
         }
 
         $companyId = $request->user()->company_id;
+        $value     = $request->input('value');
+
+        // Tipo de cambio (2026-12-14, autorizado por Pier): cualquier rol lo cambia,
+        // pero con rango válido, registro en Actividad y aviso en vivo a todas las cajas.
+        $isRate = $key === ExchangeRateSetting::KEY;
+        $before = null;
+        if ($isRate) {
+            if ($error = ExchangeRateSetting::validationError($value)) {
+                return $this->error($error, 422, ['value' => [$error]]);
+            }
+            $value  = ExchangeRateSetting::normalize($value);
+            $before = $this->currentValue($companyId, $key);
+        }
 
         $setting = SystemSetting::updateOrCreate(
             ['company_id' => $companyId, 'key' => $key],
-            ['value'      => $request->input('value')]
+            ['value'      => $value]
         );
+
+        if ($isRate) {
+            ExchangeRateSetting::afterChange($before, (string) $value, (int) $companyId);
+        }
 
         return $this->success(['key' => $setting->key, 'value' => $setting->value], 'Configuración guardada.');
     }
@@ -97,6 +115,17 @@ class SystemSettingController extends Controller
             return $resp;
         }
 
+        // Tipo de cambio: mismas reglas que el endpoint de una clave.
+        $rateBefore = null;
+        $touchesRate = array_key_exists(ExchangeRateSetting::KEY, $payload);
+        if ($touchesRate) {
+            if ($error = ExchangeRateSetting::validationError($payload[ExchangeRateSetting::KEY])) {
+                return $this->error($error, 422, [ExchangeRateSetting::KEY => [$error]]);
+            }
+            $payload[ExchangeRateSetting::KEY] = ExchangeRateSetting::normalize($payload[ExchangeRateSetting::KEY]);
+            $rateBefore = $this->currentValue($companyId, ExchangeRateSetting::KEY);
+        }
+
         // Espejo del límite del endpoint single-key (max:5000).
         foreach ($payload as $key => $value) {
             if (is_string($value) && strlen($value) > 5000) {
@@ -111,6 +140,10 @@ class SystemSettingController extends Controller
             );
         }
 
+        if ($touchesRate) {
+            ExchangeRateSetting::afterChange($rateBefore, (string) $payload[ExchangeRateSetting::KEY], (int) $companyId);
+        }
+
         // Return full updated settings map
         $all = SystemSetting::where('company_id', $companyId)
             ->orderBy('key')
@@ -118,5 +151,10 @@ class SystemSettingController extends Controller
             ->mapWithKeys(fn ($s) => [$s->key => $s->value]);
 
         return $this->success($all, count($payload) . ' configuración(es) guardada(s).');
+    }
+
+    private function currentValue(int $companyId, string $key): ?string
+    {
+        return SystemSetting::where('company_id', $companyId)->where('key', $key)->value('value');
     }
 }

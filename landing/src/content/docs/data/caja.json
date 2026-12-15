@@ -150,6 +150,12 @@
           },
           {
             "kind": "callout",
+            "tone": "warning",
+            "title": "Actualizar el tipo de cambio (para todas las tiendas)",
+            "text": "Con Efectivo, el botón de ajustes junto al método abre el tipo de cambio. Cualquiera lo puede actualizar, pero cambia el de TODAS las tiendas y cajas, no solo el tuyo, y queda registrado con tu nombre. Si el salto es grande (más de 5%), te pide confirmar dos veces para evitar un dedazo. Las demás cajas lo reciben solas, con un aviso; las ventas ya cobradas no cambian."
+          },
+          {
+            "kind": "callout",
             "tone": "warn",
             "title": "Comisión de terminal",
             "text": "La comisión de la terminal la absorbe la tienda — NUNCA se le cobra al cliente. Solo se registra el % por venta para reportes."

@@ -38,6 +38,7 @@ import type { CashSessionReport } from "@tadaima/api";
 import { CashCloseSummaryModal } from "@/components/cash/CashCloseSummaryModal";
 import { CloseCashModal } from "@/components/cash/CloseCashModal";
 import { UsdCalculatorModal } from "@/components/sell/UsdCalculatorModal";
+import { ExchangeRateEditor } from "@/components/sell/ExchangeRateEditor";
 import { PayLogPanel } from "@/components/sell/PayLogPanel";
 import { HistorialList } from "@/components/sell/HistorialList";
 import { OtherSalesDock } from "@/components/sell/OtherSalesDock";
@@ -1232,11 +1233,11 @@ export function SellPage() {
     }
   }, [cashSession, stores, activeStore]);
 
-  // ── Exchange rate (USD→MXN) with live polling.
-  // The query polls every 30s. When admin changes the rate from Settings on
-  // another device, the cashier sees it within one poll window. We also
-  // automatically update the in-use `tc` so that the cart recalculates live —
-  // unless the cashier currently has the edit popover open.
+  // ── Tipo de cambio (USD→MXN) GLOBAL. Sin polling: llega por el canal en vivo
+  // (useStockRealtime) cuando alguien lo cambia, y se vuelve a pedir al abrir
+  // caja, al abrir el editor del TC y al abrir la calculadora de dólares (por si
+  // no hay canal en vivo). Cuando cambia, `tc` se pone al día y avisa con un
+  // toast, salvo que el cajero tenga abierto el editor.
   const exchangeRateQuery = useExchangeRateQuery();
   const exchangeRateServer = exchangeRateQuery.data ?? null;
   const lastSyncedRateRef = useRef<number | null>(null);
@@ -1328,6 +1329,11 @@ export function SellPage() {
   //  CALCULADORA — UsdCalculatorModal — y ya no hay vista de moneda que
   //  alternar. El campo de la mesa muere en silencio, como otros legacy.)
   const [usdCalcOpen, setUsdCalcOpen] = useState(false);
+  // Antes de cobrar en dólares se pide el TC vigente (respaldo sin canal en vivo).
+  useEffect(() => {
+    if (!usdCalcOpen) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.systemSettings.exchangeRate() });
+  }, [usdCalcOpen, queryClient]);
 
   // Modo Full Caja: el sidebar se oculta vía context del Layout (persistido
   // por dispositivo). Vista compacta del carrito: preferencia local, mismo
@@ -7528,17 +7534,24 @@ export function SellPage() {
                                   "colapsar abajo"). */}
                               <ChevronUp size={11} className={`opacity-50 transition-transform ${paymentMenuOpen ? 'rotate-180' : ''}`} />
                             </button>
-                            {/* Ajuste del tipo de cambio de ESTA caja (solo esta pantalla; la
-                                referencia global la pone el admin en Configuración). Desde
-                                2026-10-01 también el cajero, no solo el admin. */}
+                            {/* Tipo de cambio GLOBAL (todas las tiendas). Desde 2026-12-14
+                                (autorizado por Pier) cualquier rol lo actualiza aquí, con aviso;
+                                antes este botón solo cambiaba el TC de esta pantalla. */}
                             {active === "Efectivo" && (
                               <button
-                                onClick={() => { setTcDraft(tc.toString()); setShowTc(!showTc); }}
+                                onClick={() => {
+                                  if (!showTc) {
+                                    // Sin canal en vivo, abrir el editor pide el TC vigente.
+                                    void queryClient.invalidateQueries({ queryKey: queryKeys.systemSettings.exchangeRate() });
+                                  }
+                                  setTcDraft(tc.toFixed(2));
+                                  setShowTc(!showTc);
+                                }}
                                 className="w-9 border-l flex items-center justify-center transition-colors"
                                 style={{ borderColor: "var(--td-card-border)", color: "var(--td-text-md)" }}
                                 onMouseEnter={e => { e.currentTarget.style.background = "var(--td-hover-bg)"; }}
                                 onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
-                                title={`Editar tipo de cambio (actual ${tc.toFixed(2)})`}
+                                title={`Tipo de cambio de todas las tiendas (actual ${tc.toFixed(2)})`}
                               >
                                 <SlidersHorizontal size={13} />
                               </button>
@@ -7686,7 +7699,7 @@ export function SellPage() {
                           initial={{ opacity: 0, y: 20, scale: 0.8 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           exit={{ opacity: 0, y: 20, scale: 0.8 }}
-                          className="absolute bottom-full left-0 mb-3 z-[120] rounded-[40px] p-8 w-[320px] overflow-hidden"
+                          className="absolute bottom-full left-0 mb-3 z-[120] rounded-[32px] p-6 w-[340px] overflow-hidden"
                           style={{
                             background: "var(--td-popup-bg)",
                             backdropFilter: "blur(40px) saturate(180%)",
@@ -7696,51 +7709,25 @@ export function SellPage() {
                           }}
                         >
                           <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-emerald-500/20 to-transparent" />
-                          <div className="relative z-10 space-y-6">
-                            <div className="flex items-center justify-between">
-                              <div className="space-y-1">
-                                <p className="text-[10px] font-black uppercase tracking-[0.2em]" style={{ color: TLO }}>Exchange Rate</p>
-                                <h4 className="text-xs font-black text-emerald-500 uppercase tracking-widest">USD / MXN</h4>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-4">
-                              <div className="flex-1 relative group">
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  value={tcDraft}
-                                  onChange={e => setTcDraft(e.target.value)}
-                                  className="w-full rounded-[24px] px-6 py-5 text-4xl font-black outline-none focus:bg-emerald-500/5 transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none shadow-inner"
-                                  placeholder="0.00"
-                                  autoFocus
-                                  style={{ background: STRONG, border: "2px solid rgba(16,185,129,0.18)", color: THI }}
-                                />
-                                <div className="absolute right-4 top-1/2 -translate-y-1/2 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                                  <button onClick={() => setTcDraft(p => (parseFloat(p || "0") + 0.1).toFixed(2))} className="p-1 hover:text-emerald-500"><ChevronUp size={16} /></button>
-                                  <button onClick={() => setTcDraft(p => Math.max(0, parseFloat(p || "0") - 0.1).toFixed(2))} className="p-1 hover:text-emerald-500"><ChevronDown size={16} /></button>
-                                </div>
-                              </div>
-                              <button
-                                onClick={() => {
-                                  const val = parseFloat(tcDraft);
-                                  if (!isNaN(val) && val > 0) {
-                                    setTc(val);
-                                    setShowTc(false);
-                                    toast.success(`TC: ${val.toFixed(2)}`, {
-                                      style: { background: '#064e3b', color: '#fff', border: '1px solid #10b981', borderRadius: '16px' }
-                                    });
-                                  }
-                                }}
-                                className="w-20 h-20 shrink-0 bg-emerald-600 text-white rounded-[28px] flex items-center justify-center hover:bg-emerald-500 hover:scale-105 active:scale-95 transition-all shadow-[0_20px_40px_rgba(16,185,129,0.2)] group relative overflow-hidden"
-                              >
-                                <div className="absolute inset-0 bg-gradient-to-tr from-black/20 to-transparent" />
-                                <Check size={36} strokeWidth={4} className="relative z-10 group-hover:scale-110 transition-transform" />
-                              </button>
-                            </div>
-                            <div className="pt-2 flex justify-center">
-                              <span className="text-[10px] font-black uppercase tracking-[0.4em]" style={{ color: "var(--td-text-ghost)" }}>Liquid Transaction</span>
-                            </div>
-                          </div>
+                          {/* TC GLOBAL (2026-12-14, autorizado por Pier): cualquier rol lo
+                              cambia para todas las tiendas, con aviso; llega a las demás
+                              cajas por el canal en vivo (useStockRealtime). */}
+                          <ExchangeRateEditor
+                            currentRate={exchangeRateServer}
+                            initialDraft={tcDraft}
+                            onSaved={rate => {
+                              const changed = Math.abs(rate - tc) > 0.0001;
+                              setTc(rate);
+                              setTcDraft(rate.toString());
+                              lastSyncedRateRef.current = rate;
+                              setShowTc(false);
+                              if (changed) {
+                                toast.success(`Tipo de cambio actualizado para todas las tiendas: $${rate.toFixed(2)}`, {
+                                  style: { background: '#064e3b', color: '#fff', border: '1px solid #10b981', borderRadius: '16px' }
+                                });
+                              }
+                            }}
+                          />
                           <div className="absolute -bottom-10 -right-10 w-40 h-40 bg-emerald-500/5 rounded-full blur-[60px]" />
                           <div className="absolute -top-10 -left-10 w-40 h-40 bg-emerald-500/5 rounded-full blur-[60px]" />
                         </Motion.div>
