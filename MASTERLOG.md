@@ -4,6 +4,20 @@
 
 ---
 
+### Sesión 2026-12-15 — Se enciende Supabase Realtime: stock y tipo de cambio en vivo — rev tadaima-00206-tat
+
+**Origen:** Joel creía que «Supabase en vivo» ya estaba encendido; no lo estaba (faltaban las variables y el secreto). Subió el JWT secret y aprobó probar en candidata y promover.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00204-for` (mismo código, sin las variables de Realtime). Sin migraciones. Al regresar, las cajas vuelven a «Actualizar» y toman el TC al abrir caja, el editor o la calculadora.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00204-for=100 --project tadaimapos --region us-east1`
+> Solo si el problema fuera en la base al guardar stock (no visto desde el 2026-12-03): `DROP TRIGGER tadaima_inventory_broadcast_stock ON inventory;` (con respaldo y OK de Joel).
+
+- **Qué cambió:** solo configuración de Cloud Run, sin código nuevo: `SUPABASE_REALTIME_URL`, `SUPABASE_REALTIME_KEY` (llave publicable) y `SUPABASE_REALTIME_JWT_SECRET` desde Secret Manager (`supabase-realtime-jwt-secret`, versión 2; la 1 tenía el texto de ejemplo y quedó desactivada). `secretAccessor` para la cuenta de servicio de Cloud Run. El trigger de stock y la política del canal ya estaban en la base desde el 2026-12-03.
+- **Validación:** el secreto verifica la firma del anon key público de Supabase (es el JWT secret correcto). Candidata con el usuario de Joel en la tienda «Tadaima Test #2»: `/realtime/token` con `enabled: true`, «Stock en vivo» en verde en dos pestañas; TC $18.00 → $18.01 por API desde una pestaña y la otra lo tomó sola en < 3 s, y de regreso a $18.00 (2 logs en Actividad, TC quedó igual). Sin errores de consola ni en los logs; tokens en 0.2–0.4 s. Dominio tras promover: `/`, `/login`, `/caja`, `/tadaimaus/` 200, token sin sesión 401.
+- **No probado:** el toast dentro de Caja con caja abierta y un movimiento de stock real entre dos cajas (no se crearon ventas ni se abrió caja).
+- **Ojo:** una pestaña que ya estaba abierta antes de promover no se conecta hasta recargar o cambiar de tienda (pidió el token cuando estaba apagado).
+- **En prod 2026-12-15 (Tijuana).**
+
 ### Sesión 2026-12-15 — `/settings`: solo el admin escribe configuración, salvo tipo de cambio y catálogo (PR #154) — rev tadaima-00204-for
 
 **Origen:** hueco visto de paso en la sesión del tipo de cambio: cualquier usuario autenticado podía escribir por API cualquier llave de `/settings` que no fuera `catalog_*` (p. ej. `price_permissions` para darse permisos de precio, o `maintenance_mode`). Joel aprobó cerrarlo y desplegarlo.
