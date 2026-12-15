@@ -18,6 +18,8 @@ export type RealtimeCredentials =
       expires_at: number
       stock_topic_prefix: string
       stock_event: string
+      /** Evento del tipo de cambio en el mismo canal (payload `{rate}`); ausente en servidores viejos. */
+      exchange_rate_event?: string
       /** Tienda a la que está atado el token; null = admin (cualquier tienda). */
       store_id: number | null
     }

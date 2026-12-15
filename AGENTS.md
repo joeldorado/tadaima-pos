@@ -176,6 +176,21 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   carritos guardados: es el monto capturado.
 - **Dólares:** los USD recibidos se quedan íntegros en el cajón y el cambio siempre es
   en pesos; el corte separa esperado en pesos y en dólares.
+- **Tipo de cambio global (2026-12-14, AUTORIZADO POR PIER: «cualquiera lo actualiza, con warning»).**
+  `system_settings.exchange_rate` es uno para todas las tiendas. Cualquier rol lo cambia desde Caja (botón de
+  ajustes junto al método, con Efectivo) y el admin también en Configuración.
+  - **Aviso:** el editor (`components/sell/ExchangeRateEditor.tsx`) dice que aplica a todas las tiendas y cajas y
+    que queda con su nombre; un salto de más de 5% pide confirmar dos veces (`landing/src/lib/exchangeRate.ts`).
+    Antes ese botón solo cambiaba el TC de esa pantalla.
+  - **Servidor** (`App\Support\ExchangeRateSetting`, espejo del rango y redondeo del front): rango $5–$50, se
+    guarda a 2 decimales, cada cambio real deja `settings.exchange_rate_changed` en Actividad (antes → después).
+    Aplica en `PUT /settings/exchange_rate` y en el `PUT /settings` en lote.
+  - **En vivo:** al guardar, el servidor manda `{rate}` con `realtime.send` al canal de cada tienda
+    (`stock:store:{id}`, evento `exchange_rate`, un solo viaje y sin trigger nuevo; si falla, se traga). Caja lo
+    escribe en el caché (`useStockRealtime` → `lib/exchangeRateCache.ts`) y avisa con un toast. **Mientras
+    Realtime siga apagado** (faltan las variables `SUPABASE_REALTIME_*`), las cajas lo toman al abrir caja, al
+    abrir el editor del TC o la calculadora de dólares, o al recargar.
+  - El dinero cobrado no depende de este valor: cada venta y pago de preventa guarda su `exchange_rate`.
 - **Dólares + pesos en preventas (2026-12-07, pedido de Joel; Ruben lo valida).** Dólares y pesos
   en el mismo cobro valen igual en productos, tomos, anticipos, liquidaciones de folio y mesas que
   mezclan todo. Solo con **Efectivo** de un método: el Mixto sigue sin dólares.

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\ExchangeRateSetting;
 use App\Support\Realtime\RealtimeToken;
 use App\Support\Realtime\StockBroadcastSql;
 use Illuminate\Http\JsonResponse;
@@ -48,6 +49,8 @@ class RealtimeController extends Controller
             'expires_at' => $now + RealtimeToken::TTL_SECONDS,
             'stock_topic_prefix' => StockBroadcastSql::TOPIC_PREFIX,
             'stock_event' => StockBroadcastSql::EVENT,
+            // Mismo canal: aviso del tipo de cambio global (2026-12-14), payload {rate}.
+            'exchange_rate_event' => ExchangeRateSetting::EVENT,
             // null = admin: puede escuchar la tienda que tenga activa.
             'store_id' => $isAdmin ? null : (int) $user->store_id,
         ]);

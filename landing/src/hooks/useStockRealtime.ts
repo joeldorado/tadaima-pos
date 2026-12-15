@@ -5,6 +5,7 @@ import { useActiveStore } from "@/contexts/StoreContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { applyStockEvents, restockedOutsideList } from "@/lib/stockRealtime";
 import { connectStockChannel, type StockLiveStatus } from "@/lib/stockRealtimeClient";
+import { applyExchangeRate } from "@/lib/exchangeRateCache";
 
 /** La lista de Caja se vuelve a pedir como mucho cada 10 s por avisos en vivo. */
 const LIST_REFETCH_MIN_MS = 10_000;
@@ -16,6 +17,9 @@ const LIST_REFETCH_MIN_MS = 10_000;
  *
  * Sin configuración, sin tienda activa o sin conexión, todo sigue como antes
  * (botón «Actualizar»); el estado solo alimenta el indicador del menú.
+ *
+ * Por el mismo canal llega el tipo de cambio global cuando alguien lo cambia
+ * (2026-12-14): se escribe en el caché y todas las cajas lo toman sin recargar.
  */
 export function useStockRealtime(): StockLiveStatus {
   const { user } = useAuth();
@@ -62,7 +66,16 @@ export function useStockRealtime(): StockLiveStatus {
       },
       // Lo que cambió mientras no había canal (arranque o reconexión) no llegó
       // como aviso: una consulta lo pone al día.
-      onSubscribed: refetchCajaList,
+      onSubscribed: () => {
+        refetchCajaList();
+        // El tipo de cambio pudo cambiar mientras no había canal: se pide una vez.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.systemSettings.exchangeRate(), refetchType: "active" });
+      },
+      // Tipo de cambio global (2026-12-14): llega el valor y se pone en el caché;
+      // Caja lo toma solo (ver SellPage) y lo avisa con un toast.
+      onExchangeRate: rate => {
+        applyExchangeRate(queryClient, rate);
+      },
     })
       .then(closeChannel => {
         if (cancelled) closeChannel();

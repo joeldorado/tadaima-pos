@@ -454,6 +454,7 @@ conserva; `tadaima:depurar-tomos` los deja fuera del universo y nunca borra ni d
 |---|---|---|
 | GET | `/settings` · PUT `/settings` | Mapa clave→valor / actualización batch |
 | GET/PUT | `/settings/{key}` | Una clave (ej. `points_multiplier`) |
+| PUT | `/settings/exchange_rate` | Tipo de cambio global (2026-12-14): cualquier rol; rango $5–$50, 2 decimales, log `settings.exchange_rate_changed` y aviso `{rate}` evento `exchange_rate` al canal `stock:store:{id}` de cada tienda (`App\Support\ExchangeRateSetting`). Las mismas reglas en el `PUT /settings` en lote. `/realtime/token` trae `exchange_rate_event` |
 | GET/POST | `/logs` | Auditoría de mutaciones (entity_type + entity_id + meta JSON). GET solo admin (2026-10-29); POST abierto (telemetría QZ) |
 | GET | `/activity` | **Solo admin (2026-10-29).** Feed unificado `inventory_movements` + `system_logs`, paginado en servidor: `?from&to` (día negocio; máx 92 días salvo producto/usuario/dates), `?dates=a,b`, `?product_ids[]`/`product_id`, `?user_id`, `?store_id` (movimientos y regalos), `?group=stock,venta…`, `?action` (`mov.<tipo>` o action de log), `?search`, `?include_noise=1`, `?per_page` (≤200). Evento: `{id "mov:1"|"log:2", at, user, group, action, title, product{deleted}, store, warehouse, qty_delta, stock_before/after, reference, meta}`. `ActivityFeedService` + `App\Support\ActivityGroups` |
 | GET | `/activity/summary` | Mismos filtros: `totals`, `by_group`, `by_action`, `by_user`, `by_day`, `top_products`, `noise_excluded` |
