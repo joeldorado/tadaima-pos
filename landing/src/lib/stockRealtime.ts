@@ -5,8 +5,10 @@
  *
  * El aviso trae el total ABSOLUTO de Exhibición y Bodega del producto en la
  * tienda, así que aquí se asigna (no se resta): repetir o reordenar avisos no
- * descuadra nada. No se vuelve a consultar al servidor: N cajas × N ventas
- * pegarían contra el pool de conexiones (AGENTS.md, regla 13).
+ * descuadra nada. Caja no vuelve a consultar al servidor: N cajas × N ventas
+ * pegarían contra el pool de conexiones (AGENTS.md, regla 13). Las pantallas
+ * de existencias abiertas sí se vuelven a pedir, con tope de tiempo
+ * (`lib/stockLiveRefresh.ts`).
  */
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/queryKeys";
@@ -63,10 +65,27 @@ export interface ApplyStockResult {
 }
 
 /**
+ * Marca como viejas las consultas de existencias que NO se parchan con el
+ * aviso (Productos, Tomos, Existencias): se vuelven a pedir cuando el usuario
+ * entra a esa pantalla o, si ya la tiene abierta, con `useStockLiveRefresh`.
+ * Aquí no se pide nada al servidor.
+ */
+export function markStockQueriesStale(queryClient: QueryClient, storeId: number): void {
+  void queryClient.invalidateQueries({
+    refetchType: "none",
+    predicate: query => {
+      const key = query.queryKey;
+      if (query.state.isInvalidated) return false;
+      if (key[0] === "products") return !(key[1] === "light" && keyIsForStore(key, storeId));
+      return key[0] === "mangas" || key[0] === "inventory";
+    },
+  });
+}
+
+/**
  * Parcha las consultas LIGERAS de productos de la tienda (lista de Caja,
  * búsqueda, carrito, paquetes) con el stock del aviso. Las demás consultas de
- * existencias (Productos, Tomos, Existencias) solo se marcan como viejas: se
- * vuelven a pedir cuando el usuario entra a esa pantalla, no ahora.
+ * existencias solo se marcan como viejas (`markStockQueriesStale`).
  */
 export function applyStockEvents(
   queryClient: QueryClient,
@@ -92,15 +111,7 @@ export function applyStockEvents(
     }
   }
 
-  void queryClient.invalidateQueries({
-    refetchType: "none",
-    predicate: query => {
-      const key = query.queryKey;
-      if (query.state.isInvalidated) return false;
-      if (key[0] === "products") return !(key[1] === "light" && keyIsForStore(key, storeId));
-      return key[0] === "mangas" || key[0] === "inventory";
-    },
-  });
+  markStockQueriesStale(queryClient, storeId);
 
   return { inCajaList, patched };
 }

@@ -1,6 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, test } from "vitest";
-import { applyStockEvents, keyIsForStore, latestByProduct, parseStockEvent, restockedOutsideList } from "./stockRealtime";
+import {
+  applyStockEvents, keyIsForStore, latestByProduct, markStockQueriesStale, parseStockEvent, restockedOutsideList,
+} from "./stockRealtime";
 
 const STORE = 3;
 const topKey = ["products", "light", "top", { active: true, in_stock: true, store_id: STORE }];
@@ -110,6 +112,28 @@ describe("applyStockEvents", () => {
     expect(queryClient.getQueryData(topKey)).toBe(cached);
     expect(result.patched).toBe(0);
     expect([...result.inCajaList]).toEqual([1]);
+  });
+});
+
+describe("markStockQueriesStale", () => {
+  test("marca Productos, Tomos y Existencias; lo ligero de la tienda no (ya se parcha)", () => {
+    const queryClient = new QueryClient();
+    const keys = {
+      productos: ["products", "list", { page: 1 }],
+      tomos: ["mangas", "page", { page: 1 }],
+      existencias: ["inventory", "products-stock", { page: 1 }],
+      ventas: ["sales", "list", {}],
+    };
+    Object.values(keys).forEach(key => queryClient.setQueryData(key, { data: [] }));
+    queryClient.setQueryData(topKey, { data: [light(1, 5)] });
+
+    markStockQueriesStale(queryClient, STORE);
+
+    expect(queryClient.getQueryState(keys.productos)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(keys.tomos)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(keys.existencias)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(keys.ventas)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(topKey)?.isInvalidated).toBe(false);
   });
 });
 
