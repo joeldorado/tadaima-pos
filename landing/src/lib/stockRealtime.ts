@@ -69,17 +69,64 @@ export interface ApplyStockResult {
  * aviso (Productos, Tomos, Existencias): se vuelven a pedir cuando el usuario
  * entra a esa pantalla o, si ya la tiene abierta, con `useStockLiveRefresh`.
  * Aquí no se pide nada al servidor.
+ *
+ * `patchedStoreId` es la tienda activa, cuyas consultas ligeras se parchan y
+ * por eso no se marcan. Con `null` (administrador sin sucursal elegida) nada
+ * se parcha y se marca todo.
  */
-export function markStockQueriesStale(queryClient: QueryClient, storeId: number): void {
+export function markStockQueriesStale(queryClient: QueryClient, patchedStoreId: number | null): void {
   void queryClient.invalidateQueries({
     refetchType: "none",
     predicate: query => {
       const key = query.queryKey;
       if (query.state.isInvalidated) return false;
-      if (key[0] === "products") return !(key[1] === "light" && keyIsForStore(key, storeId));
+      if (key[0] === "products") {
+        return !(key[1] === "light" && patchedStoreId !== null && keyIsForStore(key, patchedStoreId));
+      }
       return key[0] === "mangas" || key[0] === "inventory";
     },
   });
+}
+
+/**
+ * Tiendas cuyo canal se escucha: la activa y todas las que el usuario puede
+ * ver. Un cajero o gerente solo ve la suya. Un administrador ve todas, así el
+ * stock en vivo le funciona desde que entra, sin elegir sucursal, y Productos,
+ * Tomos y Existencias (que le muestran todas las tiendas) se ponen al día con
+ * la venta de cualquiera (2026-12-18).
+ */
+export function stockChannelStoreIds(activeStoreId: number | null, visibleStoreIds: readonly number[]): number[] {
+  const ids = new Set(visibleStoreIds);
+  if (activeStoreId !== null) ids.add(activeStoreId);
+  return [...ids].sort((a, b) => a - b);
+}
+
+/**
+ * Estado de UN canal de tienda. `rejoining`: estaba en vivo y se cayó (Realtime
+ * lo vuelve a intentar solo). `down`: no entró, o no volvió al reintentar.
+ */
+export type StockChannelState = "joining" | "joined" | "rejoining" | "down";
+
+/** Estado de un canal después de un aviso de Realtime (`subscribed` = quedó suscrito). */
+export function nextChannelState(previous: StockChannelState, subscribed: boolean): StockChannelState {
+  if (subscribed) return "joined";
+  return previous === "joined" ? "rejoining" : "down";
+}
+
+/** Estado del indicador con varios canales: «en vivo» solo si todos quedaron suscritos. */
+export function combineChannelStates(states: readonly StockChannelState[]): "connecting" | "live" | "offline" {
+  if (states.some(state => state === "down" || state === "rejoining")) return "offline";
+  return states.every(state => state === "joined") ? "live" : "connecting";
+}
+
+/**
+ * ¿Ya se puede poner al día lo que cambió sin canal? Sí cuando ningún canal
+ * está por entrar o por volver y al menos uno quedó en vivo. Un canal que no
+ * entra (`down`) no detiene a los demás.
+ */
+export function channelsSettled(states: readonly StockChannelState[]): boolean {
+  const waiting = states.some(state => state === "joining" || state === "rejoining");
+  return !waiting && states.some(state => state === "joined");
 }
 
 /**
@@ -184,6 +231,35 @@ function assignDeep(value: unknown, latest: ReadonlyMap<number, StockEvent>, fou
     }
   }
   return result;
+}
+
+export interface HandleStockEventsResult {
+  /** Volvió a haber stock de algo que no estaba en la lista de Caja: hay que pedirla. */
+  cajaListNeedsRefetch: boolean;
+}
+
+/**
+ * Lo que hace la web con un lote de avisos. Los de la tienda activa parchan
+ * Caja. Los de otra tienda (solo le llegan a un administrador) no se parchan:
+ * dejan marcadas como viejas las consultas de existencias. Sin tienda activa
+ * todos los avisos son «de otra tienda».
+ */
+export function handleStockEvents(
+  queryClient: QueryClient,
+  activeStoreId: number | null,
+  events: readonly StockEvent[],
+): HandleStockEventsResult {
+  let cajaListNeedsRefetch = false;
+  if (activeStoreId !== null) {
+    const { inCajaList } = applyStockEvents(queryClient, activeStoreId, events);
+    // Un producto que volvió a tener stock y no estaba en la lista (solo baja
+    // lo vendible) no se puede parchar: se pide la lista.
+    cajaListNeedsRefetch = restockedOutsideList(events, activeStoreId, inCajaList).length > 0;
+  }
+  if (events.some(event => event.store_id !== activeStoreId)) {
+    markStockQueriesStale(queryClient, activeStoreId);
+  }
+  return { cajaListNeedsRefetch };
 }
 
 /** Productos que volvieron a tener stock y NO estaban en la lista de Caja (hay que pedirla). */

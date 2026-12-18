@@ -1,7 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, test } from "vitest";
 import {
-  applyStockEvents, keyIsForStore, latestByProduct, markStockQueriesStale, parseStockEvent, restockedOutsideList,
+  applyStockEvents, channelsSettled, combineChannelStates, handleStockEvents, keyIsForStore, latestByProduct,
+  markStockQueriesStale, nextChannelState, parseStockEvent, restockedOutsideList, stockChannelStoreIds,
 } from "./stockRealtime";
 
 const STORE = 3;
@@ -134,6 +135,115 @@ describe("markStockQueriesStale", () => {
     expect(queryClient.getQueryState(keys.existencias)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(keys.ventas)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(topKey)?.isInvalidated).toBe(false);
+  });
+
+  test("sin tienda activa nada se parcha: también lo ligero queda marcado", () => {
+    const queryClient = new QueryClient();
+    const listKey = ["products", "list", { page: 1 }];
+    queryClient.setQueryData(listKey, { data: [] });
+    queryClient.setQueryData(topKey, { data: [light(1, 5)] });
+
+    markStockQueriesStale(queryClient, null);
+
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(topKey)?.isInvalidated).toBe(true);
+  });
+});
+
+describe("stockChannelStoreIds", () => {
+  test("un administrador sin sucursal elegida escucha todas las suyas", () => {
+    expect(stockChannelStoreIds(null, [3, 1, 4])).toEqual([1, 3, 4]);
+  });
+
+  test("la sucursal activa siempre se escucha, sin repetirla", () => {
+    expect(stockChannelStoreIds(3, [1, 3])).toEqual([1, 3]);
+    expect(stockChannelStoreIds(3, [])).toEqual([3]);
+  });
+
+  test("sin sucursales no hay nada que escuchar", () => {
+    expect(stockChannelStoreIds(null, [])).toEqual([]);
+  });
+});
+
+describe("combineChannelStates", () => {
+  test("en vivo solo cuando todos los canales quedaron suscritos", () => {
+    expect(combineChannelStates(["joined", "joined"])).toBe("live");
+    expect(combineChannelStates(["joined", "joining"])).toBe("connecting");
+  });
+
+  test("un canal caído deja el indicador sin conexión", () => {
+    expect(combineChannelStates(["joined", "down", "joining"])).toBe("offline");
+    expect(combineChannelStates(["joined", "rejoining"])).toBe("offline");
+  });
+});
+
+describe("nextChannelState", () => {
+  test("suscrito queda en vivo, venga de donde venga", () => {
+    expect(nextChannelState("joining", true)).toBe("joined");
+    expect(nextChannelState("down", true)).toBe("joined");
+  });
+
+  test("un canal que estaba en vivo y se cae se espera de vuelta; si vuelve a fallar ya no", () => {
+    expect(nextChannelState("joined", false)).toBe("rejoining");
+    expect(nextChannelState("rejoining", false)).toBe("down");
+  });
+
+  test("un canal que nunca entró no se espera", () => {
+    expect(nextChannelState("joining", false)).toBe("down");
+  });
+});
+
+describe("channelsSettled", () => {
+  test("mientras falte un canal por entrar o por volver, se espera", () => {
+    expect(channelsSettled(["joined", "joining"])).toBe(false);
+    expect(channelsSettled(["joined", "rejoining"])).toBe(false);
+  });
+
+  test("un canal que no entra no detiene a los demás", () => {
+    expect(channelsSettled(["joined", "joined", "down"])).toBe(true);
+  });
+
+  test("sin ningún canal en vivo no hay nada que poner al día", () => {
+    expect(channelsSettled(["down", "down"])).toBe(false);
+  });
+});
+
+describe("handleStockEvents", () => {
+  const listKey = ["products", "list", { page: 1 }];
+
+  test("sin sucursal activa (administrador) el aviso marca las pantallas como viejas", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(listKey, { data: [] });
+
+    const result = handleStockEvents(queryClient, null, [event(1, 0)]);
+
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(result.cajaListNeedsRefetch).toBe(false);
+  });
+
+  test("el aviso de otra sucursal marca las pantallas y no toca la lista de Caja", () => {
+    const queryClient = new QueryClient();
+    const cached = { data: [light(1, 5)] };
+    queryClient.setQueryData(listKey, { data: [] });
+    queryClient.setQueryData(topKey, cached);
+
+    const result = handleStockEvents(queryClient, STORE, [event(1, 0, 0, 99)]);
+
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryData(topKey)).toBe(cached);
+    expect(queryClient.getQueryState(topKey)?.isInvalidated).toBe(false);
+    expect(result.cajaListNeedsRefetch).toBe(false);
+  });
+
+  test("el aviso de la sucursal activa parcha Caja y avisa si hay que pedir la lista", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(topKey, { data: [light(1, 5)] });
+
+    const result = handleStockEvents(queryClient, STORE, [event(1, 2), event(8, 4)]);
+
+    const data = queryClient.getQueryData<{ data: Array<ReturnType<typeof light>> }>(topKey)!.data;
+    expect(data[0]).toMatchObject({ stock_total: 2 });
+    expect(result.cajaListNeedsRefetch).toBe(true);
   });
 });
 

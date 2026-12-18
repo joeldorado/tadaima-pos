@@ -749,11 +749,20 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     stock de otras tiendas que el aviso no trae. Con un aviso NO se filtra por `isInvalidated`: una carga en
     curso quita esa marca al terminar y el aviso se perdería. Por la regla 13 no bajes esos topes, no montes
     el hook en Caja ni en pantallas que no sean de existencias y no metas ahí el historial de un artículo
-    (hasta 5,000 renglones). Límite conocido: cada tienda solo recibe sus propios avisos; el stock de OTRA
-    sucursal en esas pantallas se pone al día cuando cambia algo de la propia o con «Actualizar» (para abrirlo
-    habría que cambiar la política `tadaima_pos_stock_read`, con OK de Joel). En prod desde
-    `tadaima-00208-hoc` (2026-12-18), probado con ventas reales en candidata. Ojo: un admin con varias
-    tiendas no escucha nada hasta elegir sucursal en Inicio o Caja (`activeStore` vive en memoria).
+    (hasta 5,000 renglones). Límite conocido: una cuenta de tienda (cajero, gerente) solo recibe los avisos de
+    la suya; el stock de OTRA sucursal en esas pantallas se pone al día cuando cambia algo de la propia o con
+    «Actualizar» (para abrirlo habría que cambiar la política `tadaima_pos_stock_read`, con OK de Joel). En
+    prod desde `tadaima-00208-hoc` (2026-12-18), probado con ventas reales en candidata.
+  - **Administradores (2026-12-18, rama `fix/en-vivo-admin-y-guia-caja`):** un admin escucha el canal de
+    TODAS las tiendas que ve (`stockChannelStoreIds`), por una sola conexión, tenga o no sucursal elegida. Antes
+    solo se escuchaba la tienda activa y, como `activeStore` vive en memoria, un admin con varias tiendas no
+    recibía nada hasta elegir una en Inicio o Caja. Caja solo se parcha con los avisos de la tienda activa
+    (`handleStockEvents`); los de otra tienda marcan como viejas las consultas de existencias y ponen al día la
+    pantalla abierta. No cambia la política: el token de admin (`pos_admin`) ya podía escuchar cualquier tienda.
+    El indicador dice «en vivo» solo con todos los canales suscritos (`combineChannelStates`); un canal que no
+    entra no detiene la puesta al día de los demás (`channelsSettled`). `connectStockChannel` hace
+    `await client.setAuth()` antes de suscribir: sin eso la primera suscripción sale sin token, Realtime la
+    rechaza (~2 s por canal) y el indicador pasa por «Sin stock en vivo» en cada arranque. No lo quites.
   - **App móvil:** mismo endpoint y mismo canal (pendiente en su repo). Notificaciones en vivo: pendiente.
 - Estado de servidor en TanStack Query, persistido en IndexedDB (soporte offline).
 - La lógica de negocio pura va en `landing/src/lib/` con su test al lado.
