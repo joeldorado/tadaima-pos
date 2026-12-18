@@ -760,7 +760,9 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     (`handleStockEvents`); los de otra tienda marcan como viejas las consultas de existencias y ponen al día la
     pantalla abierta. No cambia la política: el token de admin (`pos_admin`) ya podía escuchar cualquier tienda.
     El indicador dice «en vivo» solo con todos los canales suscritos (`combineChannelStates`); un canal que no
-    entra no detiene la puesta al día de los demás (`channelsSettled`).
+    entra no detiene la puesta al día de los demás (`channelsSettled`). `connectStockChannel` hace
+    `await client.setAuth()` antes de suscribir: sin eso la primera suscripción sale sin token, Realtime la
+    rechaza (~2 s por canal) y el indicador pasa por «Sin stock en vivo» en cada arranque. No lo quites.
   - **App móvil:** mismo endpoint y mismo canal (pendiente en su repo). Notificaciones en vivo: pendiente.
 - Estado de servidor en TanStack Query, persistido en IndexedDB (soporte offline).
 - La lógica de negocio pura va en `landing/src/lib/` con su test al lado.

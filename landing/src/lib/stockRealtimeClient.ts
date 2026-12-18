@@ -73,6 +73,11 @@ export async function connectStockChannel(options: StockChannelOptions): Promise
     params: { apikey: credentials.apikey },
     accessToken,
   });
+  // El token se le pasa al cliente ANTES de suscribir. Si no, la primera
+  // suscripción sale sin token, Realtime la rechaza (~2 s por canal) y el canal
+  // solo entra al reintentar: el indicador pasaba por «Sin stock en vivo» en
+  // cada arranque (visto en candidata, 2026-12-18).
+  await client.setAuth();
 
   let buffer: StockEvent[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
