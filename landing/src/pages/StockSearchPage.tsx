@@ -12,6 +12,7 @@ import { usePreSaleCatalogsQuery } from '@/hooks/queries/usePreSales'
 import { useStoresQuery } from '@/hooks/queries/useStores'
 import { useCategoriesQuery } from '@/hooks/queries/useCategories'
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner'
+import { useStockLiveRefresh } from '@/hooks/useStockLiveRefresh'
 import { StoreStockBreakdown } from '@/components/inventory/StoreStockBreakdown'
 import { StockHistoryModal } from '@/components/inventory/StockHistoryModal'
 import { useProductsStockQuery } from '@/hooks/queries/useInventory'
@@ -393,6 +394,9 @@ async function exportStockExcel(
  */
 export function StockSearchPage() {
   const { user } = useAuth()
+  // Stock en vivo (2026-12-17): un aviso de la tienda vuelve a pedir la lista
+  // y el desglose que están en pantalla, máx. cada 10 s.
+  useStockLiveRefresh()
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
   const [page, setPage] = useState(1)

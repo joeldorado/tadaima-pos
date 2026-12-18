@@ -712,7 +712,8 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   PRODUCTO, no por línea (`CheckoutService::reserveStock`); desde 2026-12-09 suma también las piezas que van dentro de
   paquetes, y Caja hace lo mismo antes de cobrar (`lib/bundleCartStock.ts`, ver «Paquetes»).
 - **Stock en vivo (Supabase Realtime, 2026-12-03, pedido de Joel: «sin recargas»).** Es la única excepción a
-  «Sin auto-recarga», y no consulta al servidor: aplica avisos.
+  «Sin auto-recarga». Caja no consulta al servidor: aplica avisos. Productos, Tomos y Existencias, si están
+  abiertas, sí se vuelven a pedir, con tope de tiempo (2026-12-17, ver «Web»).
   - **Base:** un trigger en `inventory` (`App\Support\Realtime\StockBroadcastSql`, migración
     `2026_12_03_000001`) manda con `realtime.send` el total de Exhibición y Bodega del producto al canal PRIVADO
     `stock:store:{id}`, evento `stock`, dentro de la misma transacción (cero viajes extra desde PHP; con rollback
@@ -736,6 +737,21 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     como viejas las demás; no re-consulta por aviso (N cajas × N ventas pegarían al pool, regla 13). Solo pide la
     lista de Caja al (re)conectar o cuando vuelve a haber stock de algo que no estaba en ella, máximo cada 10 s.
     Indicador «Stock en vivo» junto a «Actualizar». La CSP (`landing/index.html`) lista el host del proyecto.
+  - **Pantallas de existencias (2026-12-17, pedido de Joel: «pasar el en vivo a todo»):** Productos, Tomos y
+    Existencias montan `useStockLiveRefresh` → `lib/stockLiveRefresh.ts` (puro, con tests). Con un aviso de la
+    tienda (o al RECONECTAR el canal; en el arranque no, la pantalla acaba de cargar) la pantalla ABIERTA vuelve
+    a pedir sus consultas (`isStockScreenQuery`: listas y contadores de Productos/Tomos, lista y desglose de
+    Existencias). El primer aviso pide casi de inmediato (cada PC espera hasta 1 s al azar,
+    `STOCK_SCREEN_REFRESH_SPREAD_MS`, para no pedir todas juntas) y una ráfaga se resuelve con una sola petición
+    a los 10 s (`STOCK_SCREEN_REFRESH_MIN_MS`). Con la pestaña del navegador escondida no pide; al regresar pide
+    una vez. En Productos solo se pide la lista de la pestaña que se ve (`visibleList`); la otra se pide al
+    cambiar de pestaña si quedó marcada como vieja. No se parchan porque llevan filtros, orden, contadores y
+    stock de otras tiendas que el aviso no trae. Con un aviso NO se filtra por `isInvalidated`: una carga en
+    curso quita esa marca al terminar y el aviso se perdería. Por la regla 13 no bajes esos topes, no montes
+    el hook en Caja ni en pantallas que no sean de existencias y no metas ahí el historial de un artículo
+    (hasta 5,000 renglones). Límite conocido: cada tienda solo recibe sus propios avisos; el stock de OTRA
+    sucursal en esas pantallas se pone al día cuando cambia algo de la propia o con «Actualizar» (para abrirlo
+    habría que cambiar la política `tadaima_pos_stock_read`, con OK de Joel). Falta prueba en tienda.
   - **App móvil:** mismo endpoint y mismo canal (pendiente en su repo). Notificaciones en vivo: pendiente.
 - Estado de servidor en TanStack Query, persistido en IndexedDB (soporte offline).
 - La lógica de negocio pura va en `landing/src/lib/` con su test al lado.
@@ -748,7 +764,8 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   al volver a la ventana (`refetchOnWindowFocus: false` global). Cargan al entrar y con
   "Actualizar" (también en la barra de filtros de Ventas y Reportes). Solo siguen en fondo:
   caja abierta, avisos, carritos de Caja y usuarios conectados. No vuelvas a meter
-  `refetchInterval` en una pantalla de datos.
+  `refetchInterval` en una pantalla de datos. Productos, Tomos y Existencias sí se vuelven a pedir cuando
+  llega un aviso de stock en vivo (no es polling: sin avisos no piden nada; ver «Stock en vivo»).
 - **Catálogo paginado en el servidor** (Productos 2026-08-04, Tomos 2026-10-12): con ~14k
   productos y ~2.8k tomos la página cargada NO es el catálogo. Chips, búsqueda, contador y
   paginador viajan al backend (`buildProductsListParams` / `buildMangasListParams`) y el total

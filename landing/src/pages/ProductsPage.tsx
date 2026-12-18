@@ -45,6 +45,7 @@ import { useCodeLookup } from "@/hooks/useCodeLookup";
 import { DuplicateCodeNotice } from "@/components/products/DuplicateCodeNotice";
 import { useFormDraft, draftKeyFor, clearFormDraftStorage, isEmptyDraft } from "@/hooks/useFormDraft";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
+import { useStockLiveRefresh } from "@/hooks/useStockLiveRefresh";
 import { saveDraftFiles, loadDraftFiles, clearDraftFiles } from "@/lib/draftFiles";
 import { warehouseTypeLabel } from "@/lib/warehouse";
 import { PRICE_FORM_LABELS, PRICE_LEVEL_LABELS, PRICE_LEVEL_COLORS, PRICE_LEVEL_RGB } from "@/lib/priceLevels";
@@ -2135,6 +2136,9 @@ export function ProductsPage() {
 
   const queryClient = useQueryClient();
   // Sin auto-recarga (Joel 2026-10-02): carga al entrar y con «Actualizar».
+  // Excepción (2026-12-17): con stock en vivo, un aviso de la tienda vuelve a
+  // pedir la lista y los contadores que están en pantalla, máx. cada 10 s.
+  useStockLiveRefresh(pageSection === 'tomos' ? 'mangas' : 'products');
   // Búsqueda SERVER-SIDE (2026-08-03): con el catálogo Macro (~14k) la página
   // default de 100 ya no es "todos". El término viaja al backend con debounce
   // (300ms) y busca sobre TODO el catálogo; el filtro client-side de abajo
