@@ -751,7 +751,9 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     el hook en Caja ni en pantallas que no sean de existencias y no metas ahí el historial de un artículo
     (hasta 5,000 renglones). Límite conocido: cada tienda solo recibe sus propios avisos; el stock de OTRA
     sucursal en esas pantallas se pone al día cuando cambia algo de la propia o con «Actualizar» (para abrirlo
-    habría que cambiar la política `tadaima_pos_stock_read`, con OK de Joel). Falta prueba en tienda.
+    habría que cambiar la política `tadaima_pos_stock_read`, con OK de Joel). En prod desde
+    `tadaima-00208-hoc` (2026-12-18), probado con ventas reales en candidata. Ojo: un admin con varias
+    tiendas no escucha nada hasta elegir sucursal en Inicio o Caja (`activeStore` vive en memoria).
   - **App móvil:** mismo endpoint y mismo canal (pendiente en su repo). Notificaciones en vivo: pendiente.
 - Estado de servidor en TanStack Query, persistido en IndexedDB (soporte offline).
 - La lógica de negocio pura va en `landing/src/lib/` con su test al lado.

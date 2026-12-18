@@ -4,6 +4,20 @@
 
 ---
 
+### Sesión 2026-12-18 — Productos, Tomos y Existencias se ponen al día con el stock en vivo (PR #157) — rev tadaima-00208-hoc
+
+**Origen:** queja del 2026-12-17 desde Centro («tomos que ya se vendieron y siguen apareciendo»). No era el sistema ni Realtime: esos tomos seguían con la cifra de la carga de agosto y en Centro nunca se movieron. De ahí Joel pidió «pasar el en vivo a todo»: con Realtime encendido solo Caja se actualizaba sola. Aprobó probar en candidata y promover.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00206-tat`. Sin migraciones, sin backend y sin variables nuevas. Al regresar, Productos, Tomos y Existencias vuelven a pedir «Actualizar» o salir y entrar; Caja sigue en vivo.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00206-tat=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió (solo `landing`):** `lib/stockLiveRefresh.ts` y `hooks/useStockLiveRefresh.ts`, montado en `ProductsPage` y `StockSearchPage`. Con un aviso de stock de la tienda activa (o al reconectar el canal), la pantalla abierta vuelve a pedir sus listas, contadores y desglose. El primer aviso pide en ≤ 1 s (cada PC espera un rato al azar), una ráfaga se junta en una petición cada 10 s, con la pestaña del navegador escondida no pide y al regresar pide una vez; en Productos solo se pide la pestaña que se ve. Reglas y límites en `AGENTS.md` §5 «Stock en vivo».
+- **Validación:** vitest 1,235 ✓ (17 nuevas); `tsc` 444 errores, los mismos que `main`; `vite build` OK. Navegador en local (backend `sqlitelocal`, avisos simulados): Productos 16 → 15 solo en < 1 s con 2 peticiones; 5 avisos en 5 s → 2 rondas (0.3 s y 10.3 s); Tomos no se pide mientras no se ve y se pone al día al cambiar de pestaña; pestaña escondida 0 peticiones y 1 al volver; Existencias cambia lista y desglose solos. Candidata con el usuario de Joel y la tienda Macro elegida en Caja (solo lectura, sin abrir caja): venta real 19:32:39 → Existencias pidió sola a las 19:32:40; venta real de 3 piezas 19:38:05 con la pestaña escondida → 0 peticiones, y al volver (19:38:24) Productos pidió una vez y «Valor invertido» bajó $220, el costo de lo vendido. Tras promover: el dominio sirve `index-CXqAhr0x.js`, `/` y `/login` 200, `/tadaimaus/` carga, API sin token 401, sin errores ni 5xx.
+- **No probado:** Tomos con una venta real (solo en local); varias PCs de la misma tienda recibiendo el aviso a la vez; Caja no se usó en la candidata (su lógica no cambió).
+- **Ojo:** (1) un admin con varias tiendas no escucha el en vivo hasta elegir sucursal en Inicio o Caja (`activeStore` vive en memoria y se pierde al recargar); las cuentas de tienda sí lo tienen siempre. La política ya deja a `pos_admin` oír cualquier tienda, así que se puede arreglar solo en el front. (2) Cada tienda solo recibe sus avisos: el stock de la otra sucursal no cambia en vivo. (3) Una pestaña abierta antes de promover sigue con la versión anterior hasta recargar.
+- **Pendiente aparte (sin tocar):** `landing/src/content/docs/data/caja.json:153` trae `"tone": "warning"` (válidos: `info`, `warn`, `gold`) desde el 2026-12-14. Deja en blanco `vite dev`, hace fallar `route-help.test.ts` y `schema.test.ts`, y en prod `hydrateTopics` descarta la guía «Cobro en Caja». Se arregla cambiando esa palabra por `warn`.
+- **En prod 2026-12-18 (Tijuana).**
+
 ### Sesión 2026-12-15 — Se enciende Supabase Realtime: stock y tipo de cambio en vivo — rev tadaima-00206-tat
 
 **Origen:** Joel creía que «Supabase en vivo» ya estaba encendido; no lo estaba (faltaban las variables y el secreto). Subió el JWT secret y aprobó probar en candidata y promover.
