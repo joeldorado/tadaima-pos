@@ -4,6 +4,23 @@
 
 ---
 
+### Sesión 2026-12-18 — Stock en vivo para administradores sin elegir sucursal, conexión sin parpadeo y guía «Cobro en Caja» (PR #159) — rev tadaima-00211-bob
+
+**Origen:** los dos pendientes anotados en la sesión anterior (un admin no escuchaba el en vivo hasta elegir sucursal; la guía «Cobro en Caja» no salía en Ayuda). Joel pidió prepararlos, probarlos en candidata y promover.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00208-hoc`. Sin migraciones, sin backend y sin variables nuevas. Al regresar, un admin vuelve a necesitar elegir sucursal para tener el en vivo, la conexión vuelve a parpadear unos segundos y la guía «Cobro en Caja» se esconde otra vez.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00208-hoc=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió (solo `landing`):**
+  - **Administradores:** `useStockRealtime` ya no espera a que haya tienda activa. Escucha todas las tiendas que el usuario ve, con un solo cliente y un canal por tienda (`stockChannelStoreIds`). Caja solo se parcha con los avisos de la tienda activa; los de otra tienda marcan las consultas de stock como viejas y avisan a las pantallas de existencias (`handleStockEvents`). El indicador sale de todos los canales juntos (`combineChannelStates`) y la puesta al día espera a que ninguno esté entrando (`channelsSettled`). Las cuentas de tienda siguen con un solo canal, el suyo.
+  - **Token antes de suscribir:** `await client.setAuth()` en `stockRealtimeClient.ts`. Sin eso el primer `phx_join` salía sin token, Realtime lo rechazaba («Unauthorized», ~2 s por canal) y el canal solo entraba al reintentar: ~3 s de «Sin stock en vivo» con un canal (así estaba en prod) y ~7 s con tres. No quitar esa línea.
+  - **Guía:** `content/docs/data/caja.json` `"tone": "warning"` → `"warn"`. Vuelve `vite dev`, pasan `route-help.test.ts` y `schema.test.ts`, y la guía «Cobro en Caja» aparece en Ayuda.
+  - Reglas en `AGENTS.md` §5 «Stock en vivo», viñeta «Administradores».
+- **Validación:** vitest 1,276 ✓; `tsc` 444 errores, los mismos que `main`; `vite build` OK; revisión de código con 4 hallazgos, 3 corregidos y 1 dejado igual a propósito (reconectar al elegir tienda, mismo camino que ya estaba en prod). Local (`sqlitelocal`): un admin con 2 tiendas pide `/realtime/token` al entrar a Inicio sin elegir tienda; la guía abre completa. Candidata con el usuario admin de Joel, solo lectura y sin abrir caja: sin tienda elegida el indicador dice «Stock en vivo» en Inicio y Productos; ventas reales de Centro y Macro refrescaron Productos una vez cada una (0 peticiones con la pestaña escondida, 1 ronda al volver); con el token antes de suscribir los 3 canales entran en ~0.3 s tras abrir el socket, sin «Unauthorized», y al elegir o soltar tienda el indicador pasa por «Conectando…» ~0.4 s sin llegar a «Sin stock en vivo». Dominio tras promover: `/`, `/login`, `/caja`, `/tadaimaus/` 200, token sin sesión 401, 30 variables iguales, «Nothing to migrate», sin errores ni 5xx en los logs.
+- **No probado:** una cuenta de tienda (no admin) en la candidata; Caja con caja abierta recibiendo avisos de varias tiendas (no se abre caja en datos reales); una venta solo de Centro vista por separado.
+- **Ojo:** (1) a un admin ahora también le cambia en vivo el stock de las otras sucursales; a las cuentas de tienda no (cada una solo recibe sus avisos; cambiarlo pide tocar la política). (2) Elegir o soltar tienda reconecta el canal (< 1 s). (3) Una pestaña abierta antes de promover sigue con la versión anterior hasta recargar.
+- **En prod 2026-12-18 12:01 (Tijuana).**
+
 ### Sesión 2026-12-18 — Productos, Tomos y Existencias se ponen al día con el stock en vivo (PR #157) — rev tadaima-00208-hoc
 
 **Origen:** queja del 2026-12-17 desde Centro («tomos que ya se vendieron y siguen apareciendo»). No era el sistema ni Realtime: esos tomos seguían con la cifra de la carga de agosto y en Centro nunca se movieron. De ahí Joel pidió «pasar el en vivo a todo»: con Realtime encendido solo Caja se actualizaba sola. Aprobó probar en candidata y promover.
