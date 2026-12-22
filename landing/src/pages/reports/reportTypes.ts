@@ -53,6 +53,8 @@ export interface GroupedProduct {
   surcharge_entries?: SurchargeEntry[];
   /** Detalle de cada descuento/promo por ticket (tablas X.1 del Excel). */
   discount_entries?: AdjustmentEntry[];
+  /** Renglón «(Regalo)»: $0 de venta y costo a propósito — no es «sin costo». */
+  is_gift?: boolean;
   /** Categorías del producto, en orden (las mismas de Productos — 2026-10-03). */
   categories?: string[];
   /** Grupo del reporte: la primera categoría, "Sin categoría" o "Preventas". */

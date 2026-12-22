@@ -2065,6 +2065,8 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
   const mod = await import("exceljs");
   const ExcelJS = ((mod as unknown as { default?: typeof mod }).default ?? mod);
   const MONEY = '"$"#,##0.00;[Red]-"$"#,##0.00';
+  // Azul cielo = renglón sin costo, igual que en la pantalla: solo para quien ve costos y nunca un regalo.
+  const SKY_FILL: import("exceljs").Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF87CEEB" } };
   const isSameDay = fromDate === toDate;
   const periodLabel = periodLabelOf(fromDate, toDate);
   const c = r.corte;
@@ -2104,7 +2106,6 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
     const headRow = ws.addRow(headCells);
     headRow.font = { bold: true };
 
-    const SKY_FILL: import("exceljs").Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF87CEEB" } };
     rows.forEach(row => {
       let xr;
       if (isCard) {
@@ -2126,7 +2127,7 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
 
         if (isAdmin) money(xr, 2, 3, 4); else money(xr, 2);
       }
-      if (!row.tieneCosto || row.costo <= 0) xr.eachCell(cell => { cell.fill = SKY_FILL; });
+      if (isAdmin && !row.isGift && (!row.tieneCosto || row.costo <= 0)) xr.eachCell(cell => { cell.fill = SKY_FILL; });
     });
 
     let totalRow;
@@ -2165,14 +2166,13 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
     ? ws.addRow(["Fecha", "Producto", "Cantidad", "Venta", "Abono", "Resta", "Costo", "Utilidad"])
     : ws.addRow(["Fecha", "Producto", "Cantidad", "Venta", "Abono", "Resta"]);
   abonoHead.font = { bold: true };
-  const SKY_FILL_ABONO: import("exceljs").Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF87CEEB" } };
   c.abonos.rows.forEach(row => {
     const resta = row.venta - row.abono;
     const xr = isAdmin
       ? ws.addRow([fmtDate(row.fecha), row.name, row.cantidad, row.venta, row.abono, resta, row.tieneCosto ? row.costo : 0, row.tieneCosto ? row.venta - row.costo : 0])
       : ws.addRow([fmtDate(row.fecha), row.name, row.cantidad, row.venta, row.abono, resta]);
     if (isAdmin) money(xr, 4, 5, 6, 7, 8); else money(xr, 4, 5, 6);
-    if (!row.tieneCosto || row.costo <= 0) xr.eachCell(cell => { cell.fill = SKY_FILL_ABONO; });
+    if (isAdmin && (!row.tieneCosto || row.costo <= 0)) xr.eachCell(cell => { cell.fill = SKY_FILL; });
   });
   const at = c.abonos.total;
   const abonoTotal = isAdmin

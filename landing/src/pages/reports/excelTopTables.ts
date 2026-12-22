@@ -9,6 +9,8 @@ import {
   totalLabel, totalMoney, totalQty, type CellStyle, type SheetBuilder,
 } from "./excelSheet";
 
+/** Azul cielo = producto SIN costo capturado (Ruben, 2026-12-21). Solo para quien ve costos: sin el
+ *  permiso el costo llega vacío y se pintaría todo. Un regalo va en costo 0 a propósito. */
 const NO_COST_FILL = fill(SKY);
 const withNoCostFill = (s: CellStyle): CellStyle => ({ ...s, fill: NO_COST_FILL });
 
@@ -74,6 +76,8 @@ interface ProductTable {
   columns: ColumnSpec[];
   /** Columna cuya celda azul de Manga suma al cuadro del resumen. */
   mangaKey: string;
+  /** El usuario ve costos: marca en azul cielo los renglones sin costo. */
+  canViewCost: boolean;
 }
 
 /** Celda con el subtotal de manga de una tabla (para el cuadro del resumen). */
@@ -139,7 +143,7 @@ export function drawProductTable(sh: SheetBuilder, t: ProductTable, groups: read
   const productRows: number[] = [];
   const mangaRows: number[] = [];
   for (const g of groups) {
-    const noCost = g.total_cost === 0 && g.total_quantity > 0;
+    const noCost = t.canViewCost && !g.is_gift && g.total_cost === 0 && g.total_quantity > 0;
     const nameStyle = noCost ? withNoCostFill(isManga(g) ? cellNameManga : cellName) : (isManga(g) ? cellNameManga : cellName);
     sh.set(r, t.col, displayName(g), nameStyle);
     t.columns.forEach((c, ci) => {
@@ -181,6 +185,7 @@ export function methodTable(col: number, pred: (n: string) => boolean, label: st
     col,
     totalText,
     mangaKey: "venta",
+    canViewCost,
     columns: [
       { key: "qty", header: `Cant. ${label}`, qty: true, color: GRAY, value: qty },
       ...(canViewCost ? [{ key: "costoUnit", header: "Costo Unitario", color: GRAY, noSum: true, value: (g: GroupedProduct) => g.cost_tag ?? 0 }] : []),
@@ -208,6 +213,7 @@ export function cardTable(col: number, canViewCost: boolean, ivaRate: number, to
     col,
     totalText,
     mangaKey: "bruto",
+    canViewCost,
     columns: [
       { key: "qty", header: "Cant. Tarjeta", qty: true, color: GRAY, value: (g) => part(g).qty },
       { key: "bruto", header: "Bruto Tarjeta", color: GRAY, value: (g) => part(g).revenue },
@@ -297,13 +303,14 @@ export function drawPresales(
   const utilOf = (p: PresaleRow) => p.utilidad - commOf(p) * (1 + rate);
   let r = first;
   for (const p of rows) {
-    const noCost = p.costoNeto === 0 && p.qty > 0;
+    // costoReal: una liquidada cuyo anticipo ya cubrió el costo queda en costoNeto 0 y sí tiene costo.
+    const noCost = canViewCost && p.costoReal <= 0 && p.costoNeto === 0 && p.qty > 0;
     const s = (base: CellStyle): CellStyle => (noCost ? withNoCostFill(base) : base);
     sh.set(r, col, p.name, s(cellName));
     sh.set(r, col + 1, p.qty, s(cellQty));
     if (canViewCost) {
       const costoUnit = p.qty !== 0 ? p.costoNeto / p.qty : 0;
-      sh.set(r, col + 2, costoUnit, s(cellMoney(GRAY)));
+      sh.set(r, col + 2, costoUnit, s(cellMoney(GRAY))); // informativo: no entra a TOTAL PREVENTAS
     }
     sh.set(r, abonoCol, p.apartado, s(cellMoney(GREEN, true)));
     sh.set(r, abonoCol + 1, p.deuda, s(cellMoney(RED, true)));
@@ -314,6 +321,8 @@ export function drawPresales(
     }
     if (canViewCost) {
       sh.setF(r, costCol, `${cellRef(r, col + 1)}*${cellRef(r, col + 2)}`, p.costoNeto, s(cellMoney(GRAY)));
+      // Modelo del dueño: apartada → costo = abono (utilidad $0); liquidada → venta − costo.
+      // Con Tarjeta también resta la comisión y su IVA (los absorbe la tienda).
       const commPart = withComm ? `-${cellRef(r, commCol)}-${cellRef(r, ivaCol)}` : "";
       const util = utilOf(p);
       sh.setF(r, costCol + 1, `${cellRef(r, abonoCol)}${commPart}-${cellRef(r, costCol)}`, util, s(cellMoney(util < 0 ? RED : GREEN, true)));
