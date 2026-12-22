@@ -2064,7 +2064,7 @@ function exportDailyReportPdf(r: DailyReport, fromDate: string, toDate: string, 
 async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: string, storeName: string, isAdmin: boolean, ivaPct: number): Promise<void> {
   const mod = await import("exceljs");
   const ExcelJS = ((mod as unknown as { default?: typeof mod }).default ?? mod);
-  const MONEY = '"$"#,##0.00';
+  const MONEY = '"$"#,##0.00;[Red]-"$"#,##0.00';
   const isSameDay = fromDate === toDate;
   const periodLabel = periodLabelOf(fromDate, toDate);
   const c = r.corte;
@@ -2104,6 +2104,7 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
     const headRow = ws.addRow(headCells);
     headRow.font = { bold: true };
 
+    const SKY_FILL: import("exceljs").Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF87CEEB" } };
     rows.forEach(row => {
       let xr;
       if (isCard) {
@@ -2111,20 +2112,21 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
         const iva = comision * (ivaPct / 100);
         const ventaNeta = row.venta - comision - iva;
         const utilidad = ventaNeta - (row.tieneCosto ? row.costo : 0);
-        
+
         xr = isAdmin
           ? ws.addRow([row.name, row.tieneCosto ? row.costo : 0, row.venta, comision, iva, ventaNeta, row.tieneCosto ? utilidad : 0])
           : ws.addRow([row.name, row.venta, comision, iva, ventaNeta]);
-          
+
         if (isAdmin) money(xr, 2, 3, 4, 5, 6, 7); else money(xr, 2, 3, 4, 5);
       } else {
         const util = row.venta - row.costo;
         xr = isAdmin
           ? ws.addRow([row.name, row.tieneCosto ? row.costo : 0, row.venta, row.tieneCosto ? util : 0])
           : ws.addRow([row.name, row.venta]);
-          
+
         if (isAdmin) money(xr, 2, 3, 4); else money(xr, 2);
       }
+      if (!row.tieneCosto || row.costo <= 0) xr.eachCell(cell => { cell.fill = SKY_FILL; });
     });
 
     let totalRow;
@@ -2163,12 +2165,14 @@ async function exportDailyReportXlsx(r: DailyReport, fromDate: string, toDate: s
     ? ws.addRow(["Fecha", "Producto", "Cantidad", "Venta", "Abono", "Resta", "Costo", "Utilidad"])
     : ws.addRow(["Fecha", "Producto", "Cantidad", "Venta", "Abono", "Resta"]);
   abonoHead.font = { bold: true };
+  const SKY_FILL_ABONO: import("exceljs").Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF87CEEB" } };
   c.abonos.rows.forEach(row => {
     const resta = row.venta - row.abono;
     const xr = isAdmin
       ? ws.addRow([fmtDate(row.fecha), row.name, row.cantidad, row.venta, row.abono, resta, row.tieneCosto ? row.costo : 0, row.tieneCosto ? row.venta - row.costo : 0])
       : ws.addRow([fmtDate(row.fecha), row.name, row.cantidad, row.venta, row.abono, resta]);
     if (isAdmin) money(xr, 4, 5, 6, 7, 8); else money(xr, 4, 5, 6);
+    if (!row.tieneCosto || row.costo <= 0) xr.eachCell(cell => { cell.fill = SKY_FILL_ABONO; });
   });
   const at = c.abonos.total;
   const abonoTotal = isAdmin
