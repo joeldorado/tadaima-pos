@@ -4,6 +4,20 @@
 
 ---
 
+### Sesión 2026-12-22 — Excel de reportes: negativos en rojo y renglones sin costo en azul (Ruben, PR #161) — rev tadaima-00213-boy
+
+**Origen:** pedido de Pier del 2026-12-21, hecho por Ruben en `develop` (4cc6fef). Joel pidió bajarlo, revisar que no pisara lo que ya está en producción y publicarlo.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00211-bob`. Sin migraciones, sin backend y sin variables nuevas. Al regresar, los Excel pierden el azul y el rojo; los montos son los mismos.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00211-bob=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió (solo `landing`):** en el Excel de Reportes, el del corte y el del Reporte del Día, los montos negativos salen en rojo con signo menos y los renglones **sin costo capturado** salen en azul cielo (`87CEEB`): productos, preventas y abonos.
+- **Integración:** `develop` venía de #149 (9 PRs atrás). Se integró sobre `main`; ningún archivo se tocó en ambos lados y no hubo conflictos, así que #150 a #160 siguen iguales.
+- **Ajustes al integrar:** (1) el azul solo sale a quien ve costos: sin `can_view_cost` el costo llega vacío y se pintaba todo el Excel; (2) un regalo no se marca (costo 0 a propósito, igual que en pantalla; `GroupedProduct.is_gift`); (3) una preventa liquidada con costo real no se marca aunque su anticipo ya lo haya cubierto.
+- **Validación:** vitest 1,287 ✓ (11 nuevas en `excelNoCost.test.ts`); `check:names` y build OK; `tsc` 444 errores, los mismos que `main`. Local (`sqlitelocal`), descargando los Excel de Reportes y del Reporte del Día y leyendo sus celdas: con costos, solo el producto sin costo sale azul (ni el regalo ni el que tiene costo); gerente sin permiso, 0 celdas azules. Candidata: rutas 200, API sin sesión 401, 30 variables iguales, «Nothing to migrate». Dominio tras promover: igual, y sirve `index-k_WZSye6.js`.
+- **No probado:** descargar el Excel en prod con sesión real; el Excel del corte de caja por separado (usa las mismas tablas que Reportes).
+- **En prod 2026-12-22 14:18 (Tijuana).**
+
 ### Sesión 2026-12-18 — Stock en vivo para administradores sin elegir sucursal, conexión sin parpadeo y guía «Cobro en Caja» (PR #159) — rev tadaima-00211-bob
 
 **Origen:** los dos pendientes anotados en la sesión anterior (un admin no escuchaba el en vivo hasta elegir sucursal; la guía «Cobro en Caja» no salía en Ayuda). Joel pidió prepararlos, probarlos en candidata y promover.
