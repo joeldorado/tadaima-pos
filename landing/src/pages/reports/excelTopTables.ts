@@ -5,9 +5,12 @@ import { isTomoLine } from "@/lib/productKind";
 import type { GroupedProduct, PresaleFolioRow, PresaleRow } from "./reportTypes";
 import { fmt, fmtDate } from "./reportFormat";
 import {
-  AMBER, GRAY, GREEN, MONEY_FMT, RED, align, cellMoney, sectionHeader, subHeader, cellName, cellQty, cellRef, fill, font, rowRange, sumFormula,
+  AMBER, GRAY, GREEN, MONEY_FMT, RED, SKY, align, cellMoney, sectionHeader, subHeader, cellName, cellQty, cellRef, fill, font, rowRange, sumFormula,
   totalLabel, totalMoney, totalQty, type CellStyle, type SheetBuilder,
 } from "./excelSheet";
+
+const NO_COST_FILL = fill(SKY);
+const withNoCostFill = (s: CellStyle): CellStyle => ({ ...s, fill: NO_COST_FILL });
 
 /** Fila del encabezado de las tablas en cada pestaña (abajo del título y periodo). */
 export const FIRST_TABLE_ROW = 4;
@@ -136,11 +139,14 @@ export function drawProductTable(sh: SheetBuilder, t: ProductTable, groups: read
   const productRows: number[] = [];
   const mangaRows: number[] = [];
   for (const g of groups) {
-    sh.set(r, t.col, displayName(g), isManga(g) ? cellNameManga : cellName);
+    const noCost = g.total_cost === 0 && g.total_quantity > 0;
+    const nameStyle = noCost ? withNoCostFill(isManga(g) ? cellNameManga : cellName) : (isManga(g) ? cellNameManga : cellName);
+    sh.set(r, t.col, displayName(g), nameStyle);
     t.columns.forEach((c, ci) => {
       const v = c.value(g);
       const color = c.colorFn ? c.colorFn(v) : c.color;
-      const style = c.qty ? cellQty : cellMoney(color, c.bold);
+      const base = c.qty ? cellQty : cellMoney(color, c.bold);
+      const style = noCost ? withNoCostFill(base) : base;
       const cached = c.qty ? Number(v.toFixed(1)) : v;
       if (c.formula) sh.setF(r, t.col + 1 + ci, c.formula(r, ref), cached, style);
       else sh.set(r, t.col + 1 + ci, cached, style);
@@ -291,26 +297,26 @@ export function drawPresales(
   const utilOf = (p: PresaleRow) => p.utilidad - commOf(p) * (1 + rate);
   let r = first;
   for (const p of rows) {
-    sh.set(r, col, p.name, cellName);
-    sh.set(r, col + 1, p.qty, cellQty);
+    const noCost = p.costoNeto === 0 && p.qty > 0;
+    const s = (base: CellStyle): CellStyle => (noCost ? withNoCostFill(base) : base);
+    sh.set(r, col, p.name, s(cellName));
+    sh.set(r, col + 1, p.qty, s(cellQty));
     if (canViewCost) {
       const costoUnit = p.qty !== 0 ? p.costoNeto / p.qty : 0;
-      sh.set(r, col + 2, costoUnit, cellMoney(GRAY)); // informativo: no entra a TOTAL PREVENTAS
+      sh.set(r, col + 2, costoUnit, s(cellMoney(GRAY)));
     }
-    sh.set(r, abonoCol, p.apartado, cellMoney(GREEN, true));
-    sh.set(r, abonoCol + 1, p.deuda, cellMoney(RED, true));
-    sh.setF(r, abonoCol + 2, `${cellRef(r, abonoCol)}+${cellRef(r, abonoCol + 1)}`, p.pactado, cellMoney(GRAY));
+    sh.set(r, abonoCol, p.apartado, s(cellMoney(GREEN, true)));
+    sh.set(r, abonoCol + 1, p.deuda, s(cellMoney(RED, true)));
+    sh.setF(r, abonoCol + 2, `${cellRef(r, abonoCol)}+${cellRef(r, abonoCol + 1)}`, p.pactado, s(cellMoney(GRAY)));
     if (withComm) {
-      sh.set(r, commCol, commOf(p), cellMoney(RED));
-      sh.setF(r, ivaCol, `${cellRef(r, commCol)}*${rate}`, commOf(p) * rate, cellMoney(AMBER));
+      sh.set(r, commCol, commOf(p), s(cellMoney(RED)));
+      sh.setF(r, ivaCol, `${cellRef(r, commCol)}*${rate}`, commOf(p) * rate, s(cellMoney(AMBER)));
     }
     if (canViewCost) {
-      sh.setF(r, costCol, `${cellRef(r, col + 1)}*${cellRef(r, col + 2)}`, p.costoNeto, cellMoney(GRAY));
-      // Modelo del dueño: apartada → costo = abono (utilidad $0); liquidada → venta − costo.
-      // Con Tarjeta también resta la comisión y su IVA (los absorbe la tienda).
+      sh.setF(r, costCol, `${cellRef(r, col + 1)}*${cellRef(r, col + 2)}`, p.costoNeto, s(cellMoney(GRAY)));
       const commPart = withComm ? `-${cellRef(r, commCol)}-${cellRef(r, ivaCol)}` : "";
       const util = utilOf(p);
-      sh.setF(r, costCol + 1, `${cellRef(r, abonoCol)}${commPart}-${cellRef(r, costCol)}`, util, cellMoney(util < 0 ? RED : GREEN, true));
+      sh.setF(r, costCol + 1, `${cellRef(r, abonoCol)}${commPart}-${cellRef(r, costCol)}`, util, s(cellMoney(util < 0 ? RED : GREEN, true)));
     }
     sh.height(r, 20);
     r++;

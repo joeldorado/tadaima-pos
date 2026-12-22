@@ -6,6 +6,7 @@ import { fmtDate } from "./reportFormat";
 import type { ReportExportParams } from "./reportTypes";
 import { downloadWithRetry } from "@/lib/downloadFile";
 import { addVentasSheets } from "./excelVentas";
+import { MONEY_FMT } from "./excelSheet";
 
 export async function exportReportExcel(params: ReportExportParams): Promise<void> {
   const { invReport, topReport, custReport, from, to, today, activeTab } = params;
@@ -120,7 +121,7 @@ export async function exportReportExcel(params: ReportExportParams): Promise<voi
           row.getCell(4).alignment = { horizontal: "center" };
           row.getCell(5).alignment = { horizontal: "center" };
           row.getCell(6).alignment = { horizontal: "center" };
-          row.getCell(6).numFmt = "$#,##0.00";
+          row.getCell(6).numFmt = MONEY_FMT;
           row.getCell(6).font = { bold: true, color: { argb: "FF009944" } };
         });
 
@@ -174,9 +175,9 @@ export async function exportReportExcel(params: ReportExportParams): Promise<voi
           row.getCell(1).alignment = { horizontal: "center" };
           row.getCell(3).alignment = { horizontal: "center" };
           row.getCell(4).alignment = { horizontal: "center" };
-          row.getCell(5).numFmt = "$#,##0.00";
+          row.getCell(5).numFmt = MONEY_FMT;
           row.getCell(5).font = { bold: true, color: { argb: "FF009944" } };
-          row.getCell(6).numFmt = "$#,##0.00";
+          row.getCell(6).numFmt = MONEY_FMT;
         });
 
         sheet.columns.forEach((column) => {

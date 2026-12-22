@@ -6,13 +6,14 @@ import type { Alignment, Fill, Font, Style, Worksheet } from "exceljs";
 
 export type CellStyle = Partial<Style>;
 
-export const MONEY_FMT = '"$"#,##0.00';
+export const MONEY_FMT = '"$"#,##0.00;[Red]-"$"#,##0.00';
 
 export const GREEN = "009944";
 export const GRAY = "444444";
 export const RED = "FF2200";
 export const AMBER = "F59E0B";
 export const EGRESO = "CC2200";
+export const SKY = "87CEEB";
 
 export const fill = (rgb: string): Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb: `FF${rgb}` } });
 
