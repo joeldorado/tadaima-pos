@@ -4,6 +4,24 @@
 
 ---
 
+### Sesión 2026-12-30 — El caché del navegador es de la cuenta que lo cargó (PR #163) — rev tadaima-00215-xek
+
+**Origen:** las PCs de las tiendas se comparten entre varias personas. Se pidió que, al cerrar sesión o entrar con otra cuenta, el navegador arranque sin datos de la sesión anterior. Joel aprobó publicarlo.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00213-boy`. Sin migraciones y sin variables nuevas. Al regresar se pierde la limpieza al cambiar de cuenta; los datos guardados en cada PC se descartan solos por el cambio de versión.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00213-boy=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió:**
+  - `landing`: al cerrar sesión, con un 401 o al entrar con otra cuenta se tira el caché (memoria e IndexedDB) antes de pintar la siguiente pantalla (`lib/sessionCache.ts`). Recargar con la misma cuenta sigue arrancando con lo guardado. Los datos de usuarios viven solo en memoria. `StoreContext` se reinicia al cambiar de cuenta.
+  - `packages/auth`: las reglas de la sesión pasan a `session.ts`, sin React. Cerrar sesión o entrar con otra cuenta en una pestaña aplica a todas las del navegador; una que abre sin red no saca a las que ya trabajan.
+  - `packages/api`: un 401 solo cierra la sesión si la petición iba con el token actual.
+  - `backend`: el API responde `Cache-Control: no-store`.
+  - Se conservan el carrito de Caja, los borradores y sus fotos, el método de pago favorito, el tema y los ajustes de la PC. Reglas en `AGENTS.md` §5 «Frontend», «El caché es de la cuenta que lo cargó».
+- **Validación:** vitest 1,333 ✓ (46 nuevas); PHPUnit 1,193 ✓ y 7 omitidas (4 nuevas); `check:names` y build OK; `tsc` 444 errores, los mismos que `main`. Navegador en local (`sqlitelocal`) con cuentas de prueba: salir y entrar con otra, cambio directo, 401, sin red, dos pestañas, recarga, carrito de Caja y actualización desde la versión anterior. Revisión de código y de seguridad por separado: nada crítico; lo que señalaron se corrigió con su prueba. Candidata y dominio, sin iniciar sesión: rutas 200, API sin sesión 401, `Cache-Control: no-store` en las respuestas del API, mismas 30 variables y límites que la revisión anterior; la entrada, el catálogo en línea y la tienda de EE. UU. cargan sin errores y al abrir sin sesión no queda caché guardado.
+- **No probado:** una sesión real en prod; una PC de tienda; navegadores que no son Chromium.
+- **Ojo:** (1) una pestaña abierta antes de publicar sigue con la versión anterior hasta recargar: hay que cerrar y volver a abrir el POS en cada PC. (2) Después de cerrar sesión la primera carga viene del servidor, aunque entre la misma persona. (3) `feat/checador` choca en `App.tsx`: se queda `persistOptions={PERSIST_OPTIONS}` y su raíz `attendance` se agrega a `MEMORY_ONLY_ROOTS` (`lib/queryPersist.ts`).
+- **En prod 2026-12-30 12:05 (Tijuana).**
+
 ### Sesión 2026-12-22 — Excel de reportes: negativos en rojo y renglones sin costo en azul (Ruben, PR #161) — rev tadaima-00213-boy
 
 **Origen:** pedido de Pier del 2026-12-21, hecho por Ruben en `develop` (4cc6fef). Joel pidió bajarlo, revisar que no pisara lo que ya está en producción y publicarlo.
