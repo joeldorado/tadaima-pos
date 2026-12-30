@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ChangePasswordRequest;
 use App\Http\Requests\LoginRequest;
 use App\Http\Resources\UserResource;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,10 +18,28 @@ class AuthController extends Controller
      *
      * Body: { email, password }
      * Returns: { token, user: { id, name, email, store_id, store, roles } }
+     *
+     * Una cuenta desactivada no entra (2026-12-29). Solo se le avisa a quien puso
+     * bien la contraseña; con la contraseña mala el mensaje es el mismo de siempre,
+     * exista o no la cuenta.
      */
     public function login(LoginRequest $request): JsonResponse
     {
-        if (! Auth::attempt($request->only('email', 'password'))) {
+        $isDeactivated = false;
+        // Laravel llama a la función solo cuando la contraseña ya es correcta.
+        $isLoggedIn = Auth::attemptWhen(
+            $request->only('email', 'password'),
+            function (User $user) use (&$isDeactivated): bool {
+                $isDeactivated = ! $user->active;
+
+                return ! $isDeactivated;
+            },
+        );
+
+        if ($isDeactivated) {
+            return $this->error('Tu cuenta está desactivada. Habla con tu gerente o con un administrador.', 403);
+        }
+        if (! $isLoggedIn) {
             return $this->error('Credenciales incorrectas.', 401);
         }
 

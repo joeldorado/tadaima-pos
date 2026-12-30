@@ -184,7 +184,7 @@ al dar de alta una tienda (y existe la migración de backfill
 
 | Método | Path | Notas |
 |---|---|---|
-| POST | `/auth/login` ✅ | `{ email, password }` → `{ token, user }` |
+| POST | `/auth/login` ✅ | `{ email, password }` → `{ token, user }`. Contraseña mala → 401 «Credenciales incorrectas.», exista o no la cuenta. Cuenta desactivada con su contraseña correcta → 403 «Tu cuenta está desactivada…», sin token (2026-12-29) |
 | POST | `/auth/logout` | Invalida el token actual |
 | GET | `/auth/me` | Usuario autenticado + tienda + roles |
 
@@ -200,9 +200,9 @@ al dar de alta una tienda (y existe la migración de backfill
 |---|---|---|
 | GET | `/users/online` | "Cajeros conectados" (heartbeat de presencia) |
 | GET | `/users` · GET `/users/{id}` | Listar / ver |
-| POST | `/users` · PUT `/users/{id}` · DELETE `/users/{id}` | CRUD (delete = soft) |
-| POST | `/users/{user}/roles` | Asigna rol — **sincroniza** (borra previos + inserta) |
-| DELETE | `/users/{user}/roles/{roleId}` | Quita un rol |
+| POST | `/users` · PUT `/users/{id}` · DELETE `/users/{id}` | CRUD (delete = soft: `active = false`). Cambiar `active` cierra todas las sesiones de esa cuenta (`UserAccessService`, 2026-12-29); por PUT solo lo cambia el admin (de otro rol se ignora) y el gerente da de baja con DELETE. 422 al desactivar la cuenta propia o al último administrador activo. Un token de una cuenta inactiva → 401 en todo el API (`AppServiceProvider`, sin consultas extra) |
+| POST | `/users/{user}/roles` | Asigna rol — **sincroniza** (borra previos + inserta). 422 si dejaría al sistema sin administradores activos |
+| DELETE | `/users/{user}/roles/{roleId}` | Quita un rol. Mismo permiso que asignarlo y mismo 422 (2026-12-29) |
 | POST | `/users/{user}/avatar` | Sube avatar (multipart) |
 | PUT | `/users/{user}/avatar/external` | Avatar por URL externa |
 | DELETE | `/users/{user}/avatar` | Quita avatar |
@@ -212,7 +212,7 @@ al dar de alta una tienda (y existe la migración de backfill
 | Método | Path | Notas |
 |---|---|---|
 | GET | `/permissions` | Catálogo de permisos |
-| GET | `/roles` · POST `/roles` · PUT `/roles/{role}` | Listar / crear / editar |
+| GET | `/roles` · POST `/roles` · PUT `/roles/{role}` | Listar / crear / editar. PUT solo admin; el rol de administrador no se renombra → 422 (2026-12-29) |
 | POST | `/roles/{role}/permissions` | Asigna permisos a un rol |
 
 ### Caja / Sesiones (`CashRegisterController`) — ADR-017

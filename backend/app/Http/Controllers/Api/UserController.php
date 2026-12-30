@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateUserRequest;
 use App\Http\Resources\UserResource;
 use App\Models\Store;
 use App\Models\User;
+use App\Services\UserAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use App\Support\ModelAudit;
@@ -15,6 +16,8 @@ use Illuminate\Support\Facades\DB;
 
 class UserController extends Controller
 {
+    public function __construct(private readonly UserAccessService $access) {}
+
     /**
      * GET /users/online
      *
@@ -182,6 +185,7 @@ class UserController extends Controller
     /**
      * PUT /users/{user}
      * Actualiza datos. Si se envía password null o vacío, no se modifica.
+     * Si cambia `active` se cierran todas sus sesiones (UserAccessService).
      */
     public function update(UpdateUserRequest $request, User $user): JsonResponse
     {
@@ -200,6 +204,11 @@ class UserController extends Controller
             return $this->error('No autorizado para modificar este usuario.', 403);
         }
 
+        // Igual que en destroy(): nadie apaga su propia cuenta.
+        if ($isSelf && $request->has('active') && ! $request->boolean('active')) {
+            return $this->error('No puedes desactivar tu propio usuario.', 422);
+        }
+
         $fields = $isAdmin
             ? ['name', 'email', 'phone', 'address', 'company_id', 'store_id', 'active', 'can_view_cost', 'can_edit_catalog', 'can_manage_promos']
             : ['name', 'email', 'phone', 'address'];
@@ -214,7 +223,11 @@ class UserController extends Controller
         }
 
         $before = ModelAudit::snapshot($user, self::AUDIT_FIELDS);
-        $user->update($data);
+        try {
+            $this->access->update($user, $data);
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
         ModelAudit::updated($user, $before, 'user.updated', "Usuario «{$user->name}» editado", 'user', self::AUDIT_FIELDS, $authUser->id, isset($data['password']) ? ['password_changed' => true] : []);
 
         return $this->success(new UserResource($user->fresh('store')), 'Usuario actualizado.');
@@ -222,7 +235,7 @@ class UserController extends Controller
 
     /**
      * DELETE /users/{user}
-     * Soft-delete: desactiva en lugar de borrar.
+     * Soft-delete: desactiva en lugar de borrar y cierra todas sus sesiones.
      */
     public function destroy(User $user): JsonResponse
     {
@@ -240,7 +253,11 @@ class UserController extends Controller
             return $this->error('No puedes desactivar tu propio usuario.', 422);
         }
 
-        $user->update(['active' => false]);
+        try {
+            $this->access->deactivate($user);
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
         ModelAudit::event('user.deactivated', "Usuario «{$user->name}» desactivado", 'user', $user->id, [], $authUser?->id);
 
         return $this->success(null, 'Usuario desactivado.');
@@ -255,6 +272,15 @@ class UserController extends Controller
         $name = DB::table('roles')->where('id', $roleId)->value('name');
 
         return $name !== null && in_array($name, User::ADMIN_ROLES, true);
+    }
+
+    /** Admin: los roles de cualquier cuenta. Gerente: solo cuentas NO-admin de SU tienda. */
+    private function canManageRolesOf(User $authUser, User $user): bool
+    {
+        return $authUser->isAdminRole()
+            || ($authUser->hasRole(['gerente', 'manager'])
+                && $authUser->canActOnStore($user->store_id)
+                && ! $user->isAdminRole());
     }
 
     /** ¿El rol concede gestión de promos por default? (gerente/manager o admin). */
@@ -284,14 +310,10 @@ class UserController extends Controller
 
         // Gate (anti-escalada): admin asigna cualquier rol. Un gerente solo
         // cambia el rol de usuarios NO-admin de SU tienda, y NUNCA a admin.
-        $authUser = $request->user();
-        if (! $authUser->isAdminRole()) {
-            $canManage = $authUser->hasRole(['gerente', 'manager'])
-                && $authUser->canActOnStore($user->store_id)
-                && ! $user->isAdminRole();
-            if (! $canManage || $this->roleIsAdmin($request->role_id)) {
-                return $this->error('No autorizado para asignar este rol.', 403);
-            }
+        $authUser    = $request->user();
+        $grantsAdmin = $this->roleIsAdmin($request->role_id);
+        if (! $this->canManageRolesOf($authUser, $user) || ($grantsAdmin && ! $authUser->isAdminRole())) {
+            return $this->error('No autorizado para asignar este rol.', 403);
         }
 
         // Antes de sincronizar: ¿el rol ACTUAL ya concedía promos? Solo se toca
@@ -301,18 +323,26 @@ class UserController extends Controller
         $rolesBefore   = DB::table('model_has_roles')->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
             ->where('model_type', User::class)->where('model_id', $user->id)->pluck('roles.name')->all();
 
-        DB::transaction(function () use ($request, $user) {
-            DB::table('model_has_roles')
-                ->where('model_type', User::class)
-                ->where('model_id',   $user->id)
-                ->delete();
+        try {
+            DB::transaction(function () use ($request, $user, $grantsAdmin) {
+                if (! $grantsAdmin) {
+                    $this->access->assertNotLastActiveAdmin($user);
+                }
 
-            DB::table('model_has_roles')->insert([
-                'role_id'    => $request->role_id,
-                'model_type' => User::class,
-                'model_id'   => $user->id,
-            ]);
-        });
+                DB::table('model_has_roles')
+                    ->where('model_type', User::class)
+                    ->where('model_id',   $user->id)
+                    ->delete();
+
+                DB::table('model_has_roles')->insert([
+                    'role_id'    => $request->role_id,
+                    'model_type' => User::class,
+                    'model_id'   => $user->id,
+                ]);
+            });
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
 
         // can_view_cost NO se auto-enciende al volverse gerente (feedback
         // cliente 2026-06-24): el admin lo activa explícitamente en Permisos.
@@ -334,16 +364,33 @@ class UserController extends Controller
 
     /**
      * DELETE /users/{user}/roles/{roleId}
+     * Mismo permiso que asignarlo (2026-12-29).
      */
     public function removeRole(User $user, int $roleId): JsonResponse
     {
+        $authUser = request()->user();
+        if (! $this->canManageRolesOf($authUser, $user)) {
+            return $this->error('No autorizado para quitar este rol.', 403);
+        }
+
+        try {
+            DB::transaction(function () use ($user, $roleId): void {
+                if ($this->roleIsAdmin($roleId)) {
+                    $this->access->assertNotLastActiveAdmin($user);
+                }
+
+                DB::table('model_has_roles')
+                    ->where('role_id',    $roleId)
+                    ->where('model_type', User::class)
+                    ->where('model_id',   $user->id)
+                    ->delete();
+            });
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
+
         $roleName = (string) DB::table('roles')->where('id', $roleId)->value('name');
-        ModelAudit::event('user.role_removed', "Usuario «{$user->name}»: rol {$roleName} quitado", 'user', $user->id, ['role' => $roleName], request()->user()?->id);
-        DB::table('model_has_roles')
-            ->where('role_id',    $roleId)
-            ->where('model_type', User::class)
-            ->where('model_id',   $user->id)
-            ->delete();
+        ModelAudit::event('user.role_removed', "Usuario «{$user->name}»: rol {$roleName} quitado", 'user', $user->id, ['role' => $roleName], $authUser->id);
 
         // ->fresh() en vez de $user->roles: getRolesAttribute() ahora memoiza
         // por instancia (2026-08-05) — una instancia nueva evita devolver el

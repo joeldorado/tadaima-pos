@@ -7,6 +7,7 @@ use App\Http\Requests\StoreRoleRequest;
 use App\Http\Resources\RoleResource;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\User;
 use App\Support\ModelAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,12 +41,23 @@ class RoleController extends Controller
 
     /**
      * PUT /roles/{role}
+     * Solo admin (2026-12-29): los permisos salen del NOMBRE del rol. Por lo mismo el
+     * de administrador no se renombra: el sistema se quedaría sin administradores.
      */
     public function update(Request $request, Role $role): JsonResponse
     {
+        if ($resp = $this->adminOnlyError()) {
+            return $resp;
+        }
+
         $request->validate([
             'name' => ['sometimes', 'string', 'max:100', "unique:roles,name,{$role->id}"],
         ]);
+
+        $isAdminName = static fn (string $name): bool => in_array($name, User::ADMIN_ROLES, true);
+        if ($isAdminName($role->name) && ! $isAdminName((string) $request->input('name', $role->name))) {
+            return $this->error('El rol de administrador no se puede renombrar.', 422);
+        }
 
         $before = ModelAudit::snapshot($role, ['name']);
         $role->update($request->only('name'));

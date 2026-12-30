@@ -45,6 +45,8 @@ import { useCategoriesQuery } from "@/hooks/queries/useCategories";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateStockQueries } from "@/lib/stockCaches";
 import { stockChangedInfo } from "@/lib/stockEdits";
+import { errorMessage } from "@/lib/deletePreviewFormat";
+import { userActiveLockReason } from "@/lib/userActiveLock";
 import { isValidEmail, isValidPhone } from "@/lib/validation";
 import { warehouseTypeLabel, warehouseTypeBadgeColor, warehouseOptionLabel } from "@/lib/warehouse";
 
@@ -590,6 +592,11 @@ export function TabUsuarios() {
     setModal({ open: true, data: { id: u.id, name: u.name, email: u.email, password: "", phone: u.phone ?? "", active: u.active, store_id: u.store_id ?? undefined, role_id: currentRole?.id, password_plain: u.password_plain } });
   };
   const closeModal = () => { setModal(null); setShowPassword(false); setShowCurrentPassword(false); };
+  const activeLock = modal && userActiveLockReason({
+    isNew: !modal.data.id,
+    isOwnAccount: modal.data.id === currentUser?.id,
+    isAdmin: isUserAdmin,
+  });
 
   const save = async () => {
     if (!modal) return;
@@ -637,8 +644,8 @@ export function TabUsuarios() {
       }
       void invalidateUsers();
       closeModal();
-    } catch {
-      toast.error("Error al guardar usuario");
+    } catch (err) {
+      toast.error(errorMessage(err, "Error al guardar usuario"));
     } finally {
       setSaving(false);
     }
@@ -694,8 +701,8 @@ export function TabUsuarios() {
       void invalidateUsers();
       toast.success("Usuario eliminado");
       setConfirmDelete(null);
-    } catch {
-      toast.error("Error al eliminar usuario");
+    } catch (err) {
+      toast.error(errorMessage(err, "Error al eliminar usuario"));
     } finally {
       setDeletingId(null);
     }
@@ -895,12 +902,15 @@ export function TabUsuarios() {
                 </select>
               </Field>
             </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
-              <button type="button" onClick={() => setField("active", !modal.data.active)}
-                style={{ background: "none", border: "none", cursor: "pointer", color: modal.data.active ? "#00CC66" : TM }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: activeLock ? "not-allowed" : "pointer" }}>
+              <button type="button" onClick={() => setField("active", !modal.data.active)} disabled={!!activeLock}
+                style={{ background: "none", border: "none", cursor: "inherit", opacity: activeLock ? 0.5 : 1, color: modal.data.active ? "#00CC66" : TM }}>
                 {modal.data.active ? <ToggleRight size={28} /> : <ToggleLeft size={28} />}
               </button>
-              <span style={{ color: TP, fontSize: 13, fontWeight: 700 }}>Usuario Activo</span>
+              <span>
+                <span style={{ color: TP, fontSize: 13, fontWeight: 700 }}>Usuario Activo</span>
+                {activeLock && <span style={{ display: "block", color: TS, fontSize: 11, marginTop: 2 }}>{activeLock}</span>}
+              </span>
             </label>
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 20 }}>
@@ -934,7 +944,7 @@ export function TabUsuarios() {
                   ¿Eliminar a "{confirmDelete.name}"?
                 </p>
                 <p style={{ color: TS, fontSize: 12, margin: 0, lineHeight: 1.5 }}>
-                  El usuario será desactivado y no podrá iniciar sesión. Sus ventas y registros históricos se conservan.
+                  La cuenta se desactiva: se cierra su sesión en todos sus equipos y ya no podrá entrar. Sus ventas y registros históricos se conservan.
                 </p>
               </div>
             </div>

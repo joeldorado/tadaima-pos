@@ -8,7 +8,7 @@
 > Detalle adicional: [`CLAUDE.md`](CLAUDE.md) (comandos y arquitectura del frontend) y
 > [`backend/AGENTS.md`](backend/AGENTS.md) (API, ADRs y referencia de endpoints).
 >
-> Última revisión: 2026-12-22.
+> Última revisión: 2026-12-29.
 
 ---
 
@@ -664,6 +664,22 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
 - **Costos y utilidad** solo para admin o usuarios con `can_view_cost`. El gerente NO
   lo tiene por default y no se enciende solo por rol. Gatea en Resources **y** en UI.
 - Un gerente gestiona usuarios solo de su tienda y nunca crea ni promueve admins.
+- **Cuenta desactivada = sin acceso (2026-12-29).** Dar de baja a alguien («Eliminar», o apagar «Usuario
+  Activo») cierra sus sesiones en todos sus equipos y ya no puede entrar. Al reactivarla (solo admin) entra otra
+  vez con su contraseña.
+  - `users.active` se cambia solo con `App\Services\UserAccessService`, que borra los tokens de la cuenta en la
+    misma transacción. No lo escribas con un `update()` a secas.
+  - Login de una cuenta desactivada: con su contraseña correcta, 403 «Tu cuenta está desactivada…» y sin token;
+    con la contraseña mala, el 401 de siempre, exista o no la cuenta.
+  - `AppServiceProvider` rechaza (401) cualquier token de una cuenta inactiva. Usa el usuario que Sanctum ya
+    cargó: no agrega consultas (§4 regla 12) y solo aplica a `User` (los clientes de la tienda US no cambian).
+  - **Siempre queda al menos un administrador activo:** ni una baja ni un cambio de rol pueden quitar al último,
+    y el rol de administrador no se renombra. Nadie desactiva su propia cuenta. Código nuevo que le quite ese
+    acceso a alguien llama `assertNotLastActiveAdmin()` dentro de su transacción.
+  - Quitar un rol pide el mismo permiso que asignarlo. Renombrar un rol es solo admin.
+  - **Su caja abierta no se cierra sola.** Pídele el corte antes de la baja: la web no tiene pantalla para cerrar
+    la caja de otra persona (solo `POST /cash/sessions/{id}/force-close`, admin). Si ya pasó: reactívala, que
+    haga su corte y dala de baja otra vez.
 - El admin puede consultar contraseñas de otros usuarios (`password_enc`, copia
   cifrada). Nunca exponerla a otro rol.
 
