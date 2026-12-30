@@ -53,6 +53,15 @@ class AppServiceProvider extends ServiceProvider
                 && (! $token->tokenable instanceof User || $token->tokenable->active)
         );
 
+        // Cambio de la contraseña propia: tope por persona (2026-12-29). Por persona y
+        // no por IP porque en la tienda varios equipos salen por la misma.
+        RateLimiter::for('pos-password', fn (Request $request) => Limit::perMinute(5)
+            ->by('user:' . $request->user()?->id)
+            ->response(fn (Request $request, array $headers) => response()->json([
+                'success' => false,
+                'error'   => 'Demasiados intentos. Espera un minuto y vuelve a probar.',
+            ], 429, $headers)));
+
         // ADR-014: el carrito vive client-side hasta el cobro. Sin drafts en vivo
         // que extender/expirar, este observer queda desactivado. Se mantiene la
         // clase en código por si volvemos al modelo server-authoritative.

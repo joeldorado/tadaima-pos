@@ -7,12 +7,14 @@ namespace App\Services;
 use App\Models\User;
 use DomainException;
 use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Acceso de las cuentas del POS (2026-12-29). Dos reglas:
  *
- *  - Cambiar el estado de una cuenta cierra todas sus sesiones: la desactivada sale
- *    al momento y la reactivada vuelve a entrar con su contraseña.
+ *  - Cambiar el estado o la contraseña de una cuenta cierra sus sesiones: la
+ *    desactivada sale al momento y las demás vuelven a entrar con su contraseña.
+ *    Quien cambia su propia contraseña se queda en el equipo que está usando.
  *  - Siempre queda al menos un administrador activo. Sin uno nadie podría reactivar
  *    cuentas ni dar permisos.
  *
@@ -22,23 +24,25 @@ use Illuminate\Support\Facades\DB;
 class UserAccessService
 {
     /**
-     * Guarda los datos de la cuenta y, si cambió `active`, cierra sus sesiones.
+     * Guarda los datos de la cuenta y, si cambió `active` o la contraseña, cierra sus
+     * sesiones.
      *
      * @param  array<string, mixed>  $data
+     * @param  User|null  $actor  quien hace el cambio; si es la misma persona, conserva la sesión que usa
      *
      * @throws DomainException si desactiva al último administrador activo
      */
-    public function update(User $user, array $data): void
+    public function update(User $user, array $data, ?User $actor = null): void
     {
-        DB::transaction(function () use ($user, $data): void {
+        DB::transaction(function () use ($user, $data, $actor): void {
             if (! ($data['active'] ?? true)) {
                 $this->assertNotLastActiveAdmin($user);
             }
 
             $user->update($data);
 
-            if ($user->wasChanged('active')) {
-                $user->tokens()->delete();
+            if ($user->wasChanged(['active', 'password'])) {
+                $this->closeSessions($user, $actor);
             }
         });
     }
@@ -86,5 +90,15 @@ class UserAccessService
         if ($activeAdminIds->all() === [$user->id]) {
             throw new DomainException('Debe quedar al menos un administrador activo.');
         }
+    }
+
+    /** Cierra las sesiones de `$user`; si `$actor` es la misma persona, menos la que está usando. */
+    private function closeSessions(User $user, ?User $actor): void
+    {
+        $current = $actor?->is($user) ? $actor->currentAccessToken() : null;
+
+        $user->tokens()
+            ->when($current instanceof PersonalAccessToken, fn ($query) => $query->whereKeyNot($current->getKey()))
+            ->delete();
     }
 }

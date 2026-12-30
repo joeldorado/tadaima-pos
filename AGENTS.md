@@ -663,20 +663,36 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
   en `SystemSettingController::OPEN_KEYS`; detalle en `backend/AGENTS.md` §5.
 - **Costos y utilidad** solo para admin o usuarios con `can_view_cost`. El gerente NO
   lo tiene por default y no se enciende solo por rol. Gatea en Resources **y** en UI.
-- Un gerente gestiona usuarios solo de su tienda y nunca crea ni promueve admins.
+- Un gerente gestiona usuarios solo de su tienda y nunca crea ni promueve admins. Quién administra a quién
+  (editar, dar de baja, foto y roles) está en un solo lugar, `UserController::canManage()`: el admin a cualquiera;
+  el gerente a cuentas que no son de admin y son de su tienda; un gerente sin tienda, a nadie.
+- **Permisos de una cuenta: solo el admin (2026-12-29).** Ver costos, editar catálogo, manejar promos y la empresa
+  los elige solo el admin, también al crear. Si la cuenta la crea un gerente, esos campos se ignoran y los decide el
+  servidor (promos según el rol; empresa, la de quien crea o la de la tienda). Crear un rol, renombrarlo o cambiar
+  sus permisos es solo admin.
+  - **Nadie da promos si no las maneja (2026-12-30, decisión de Joel):** el rol de gerente las trae encendidas, pero si
+    a quien crea la cuenta o da el rol se las quitaron, queda sin ellas y el admin las enciende en Permisos.
+  - **Lo que una cuenta ya tiene no cambia solo:** editarla, volver a guardar su mismo rol o cambiar su contraseña no
+    da ni quita permisos.
+- **Ver la ficha de alguien** (`GET /users/{id}`) sigue la regla de tienda del listado; la propia siempre se ve.
+- **Cambiar una contraseña cierra sesiones (2026-12-29).** Si la cambia el admin, esa persona sale de todos sus
+  equipos. Quien cambia la suya sigue dentro solo en el equipo que está usando. Va por
+  `UserAccessService::update()`, igual que `active`: no escribas `password` con un `update()` a secas. Su caja
+  abierta no se toca: entra con la nueva y sigue. `POST /auth/password` acepta 5 intentos por minuto por persona.
 - **Cuenta desactivada = sin acceso (2026-12-29).** Dar de baja a alguien («Eliminar», o apagar «Usuario
   Activo») cierra sus sesiones en todos sus equipos y ya no puede entrar. Al reactivarla (solo admin) entra otra
   vez con su contraseña.
   - `users.active` se cambia solo con `App\Services\UserAccessService`, que borra los tokens de la cuenta en la
     misma transacción. No lo escribas con un `update()` a secas.
   - Login de una cuenta desactivada: con su contraseña correcta, 403 «Tu cuenta está desactivada…» y sin token;
-    con la contraseña mala, el 401 de siempre, exista o no la cuenta.
+    con la contraseña mala, el 401 de siempre, exista o no la cuenta. Un login fallido tarda por lo menos 0.6 s
+    (`auth.timebox_duration`); el correcto no espera.
   - `AppServiceProvider` rechaza (401) cualquier token de una cuenta inactiva. Usa el usuario que Sanctum ya
     cargó: no agrega consultas (§4 regla 12) y solo aplica a `User` (los clientes de la tienda US no cambian).
   - **Siempre queda al menos un administrador activo:** ni una baja ni un cambio de rol pueden quitar al último,
     y el rol de administrador no se renombra. Nadie desactiva su propia cuenta. Código nuevo que le quite ese
     acceso a alguien llama `assertNotLastActiveAdmin()` dentro de su transacción.
-  - Quitar un rol pide el mismo permiso que asignarlo. Renombrar un rol es solo admin.
+  - Quitar un rol pide el mismo permiso que asignarlo.
   - **Su caja abierta no se cierra sola.** Pídele el corte antes de la baja: la web no tiene pantalla para cerrar
     la caja de otra persona (solo `POST /cash/sessions/{id}/force-close`, admin). Si ya pasó: reactívala, que
     haga su corte y dala de baja otra vez.

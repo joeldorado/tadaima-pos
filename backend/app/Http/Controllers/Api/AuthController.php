@@ -7,12 +7,15 @@ use App\Http\Requests\ChangePasswordRequest;
 use App\Http\Requests\LoginRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
+use App\Services\UserAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class AuthController extends Controller
 {
+    public function __construct(private readonly UserAccessService $access) {}
+
     /**
      * POST /auth/login
      *
@@ -78,15 +81,16 @@ class AuthController extends Controller
 
     /**
      * POST /auth/password
-     * Cambio de contraseña self-service. Requiere la contraseña actual.
+     * Cambio de contraseña self-service. Requiere la contraseña actual. Cierra sus
+     * otras sesiones y conserva la que está usando (2026-12-29).
      */
     public function changePassword(ChangePasswordRequest $request): JsonResponse
     {
         $user = $request->user();
-        $user->update([
+        $this->access->update($user, [
             'password'     => $request->password,  // cast 'hashed' lo encripta (login)
             'password_enc' => $request->password,  // copia reversible al día para el admin
-        ]);
+        ], $user);
 
         return $this->success(null, 'Contraseña actualizada.');
     }

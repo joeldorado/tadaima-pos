@@ -27,9 +27,14 @@ class RoleController extends Controller
     /**
      * POST /roles
      * Body: { name, guard_name? }
+     * Solo admin (2026-12-29).
      */
     public function store(StoreRoleRequest $request): JsonResponse
     {
+        if ($resp = $this->adminOnlyError()) {
+            return $resp;
+        }
+
         $role = Role::create([
             'name'       => $request->name,
             'guard_name' => $request->input('guard_name', 'api'),
@@ -82,9 +87,14 @@ class RoleController extends Controller
     /**
      * POST /roles/{role}/permissions
      * Body: { permissions: [1, 2, 3] }  — reemplaza todos los permisos del rol
+     * Solo admin (2026-12-29).
      */
     public function assignPermissions(Request $request, Role $role): JsonResponse
     {
+        if ($resp = $this->adminOnlyError()) {
+            return $resp;
+        }
+
         $request->validate([
             'permissions'   => ['required', 'array'],
             'permissions.*' => ['integer', 'exists:permissions,id'],

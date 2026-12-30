@@ -18,10 +18,11 @@ class StoreUserRequest extends FormRequest
             'address'       => ['nullable', 'string', 'max:500'],
             'company_id'    => ['nullable', 'integer', 'exists:companies,id'],
             'store_id'      => ['nullable', 'integer', 'exists:stores,id'],
-            'active'           => ['nullable', 'boolean'],
-            'can_view_cost'    => ['nullable', 'boolean'],
-            'can_edit_catalog' => ['nullable', 'boolean'],
-            'can_manage_promos' => ['nullable', 'boolean'],
+            // Sí o no, sin null: las columnas no lo aceptan y guardar respondía 500.
+            'active'           => ['boolean'],
+            'can_view_cost'    => ['boolean'],
+            'can_edit_catalog' => ['boolean'],
+            'can_manage_promos' => ['boolean'],
             'role_id'          => ['nullable', 'integer', 'exists:roles,id'],
         ];
     }

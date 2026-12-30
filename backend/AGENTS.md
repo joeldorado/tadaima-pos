@@ -187,6 +187,7 @@ al dar de alta una tienda (y existe la migración de backfill
 | POST | `/auth/login` ✅ | `{ email, password }` → `{ token, user }`. Contraseña mala → 401 «Credenciales incorrectas.», exista o no la cuenta. Cuenta desactivada con su contraseña correcta → 403 «Tu cuenta está desactivada…», sin token (2026-12-29) |
 | POST | `/auth/logout` | Invalida el token actual |
 | GET | `/auth/me` | Usuario autenticado + tienda + roles |
+| POST | `/auth/password` | Cambia la contraseña propia: `{ current_password, password }` (mínimo 8, distinta de la actual). Cierra sus otras sesiones y conserva la que la cambió. 5 intentos por minuto por persona → 429 (2026-12-29) |
 
 ### Catálogo público (`CatalogController`)
 
@@ -199,9 +200,9 @@ al dar de alta una tienda (y existe la migración de backfill
 | Método | Path | Notas |
 |---|---|---|
 | GET | `/users/online` | "Cajeros conectados" (heartbeat de presencia) |
-| GET | `/users` · GET `/users/{id}` | Listar / ver |
-| POST | `/users` · PUT `/users/{id}` · DELETE `/users/{id}` | CRUD (delete = soft: `active = false`). Cambiar `active` cierra todas las sesiones de esa cuenta (`UserAccessService`, 2026-12-29); por PUT solo lo cambia el admin (de otro rol se ignora) y el gerente da de baja con DELETE. 422 al desactivar la cuenta propia o al último administrador activo. Un token de una cuenta inactiva → 401 en todo el API (`AppServiceProvider`, sin consultas extra) |
-| POST | `/users/{user}/roles` | Asigna rol — **sincroniza** (borra previos + inserta). 422 si dejaría al sistema sin administradores activos |
+| GET | `/users` · GET `/users/{id}` | Listar / ver. Quien no es admin solo ve los de su tienda: el listado los filtra y la ficha de otra tienda → 403; la propia siempre se ve (2026-12-29) |
+| POST | `/users` · PUT `/users/{id}` · DELETE `/users/{id}` | CRUD (delete = soft: `active = false`). Cambiar `active` cierra todas las sesiones de esa cuenta (`UserAccessService`, 2026-12-29); por PUT solo lo cambia el admin (de otro rol se ignora) y el gerente da de baja con DELETE. 422 al desactivar la cuenta propia o al último administrador activo. Un token de una cuenta inactiva → 401 en todo el API (`AppServiceProvider`, sin consultas extra). **`password` por PUT** (solo admin) también cierra todas las sesiones de esa cuenta; si es la suya, menos la actual. **Al crear**, `can_view_cost`, `can_edit_catalog`, `can_manage_promos` y `company_id` solo cuentan si crea un admin; de un gerente se ignoran y los decide el servidor (promos: solo si el rol las trae y quien crea las maneja). `active` y los tres `can_*` son sí o no: null → 422 |
+| POST | `/users/{user}/roles` | Asigna rol — **sincroniza** (borra previos + inserta). 422 si dejaría al sistema sin administradores activos. Pasar a gerente enciende `can_manage_promos` solo si quien da el rol las maneja (2026-12-30); pasar a cajero lo apaga; volver a dar el mismo rol no lo toca |
 | DELETE | `/users/{user}/roles/{roleId}` | Quita un rol. Mismo permiso que asignarlo y mismo 422 (2026-12-29) |
 | POST | `/users/{user}/avatar` | Sube avatar (multipart) |
 | PUT | `/users/{user}/avatar/external` | Avatar por URL externa |
@@ -212,8 +213,8 @@ al dar de alta una tienda (y existe la migración de backfill
 | Método | Path | Notas |
 |---|---|---|
 | GET | `/permissions` | Catálogo de permisos |
-| GET | `/roles` · POST `/roles` · PUT `/roles/{role}` | Listar / crear / editar. PUT solo admin; el rol de administrador no se renombra → 422 (2026-12-29) |
-| POST | `/roles/{role}/permissions` | Asigna permisos a un rol |
+| GET | `/roles` · POST `/roles` · PUT `/roles/{role}` | Listar / crear / editar. Crear y editar, solo admin; el rol de administrador no se renombra → 422 (2026-12-29) |
+| POST | `/roles/{role}/permissions` | Asigna permisos a un rol. Solo admin (2026-12-29) |
 
 ### Caja / Sesiones (`CashRegisterController`) — ADR-017
 
