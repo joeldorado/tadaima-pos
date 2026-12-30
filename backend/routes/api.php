@@ -61,7 +61,8 @@ Route::prefix('auth')->group(function () {
     Route::post('login',  [AuthController::class, 'login'])->middleware('throttle:pos-login');
     Route::post('logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
     Route::get('me',      [AuthController::class, 'me'])->middleware('auth:sanctum');
-    Route::post('password', [AuthController::class, 'changePassword'])->middleware('auth:sanctum');
+    // pos-password = 5/min por persona (AppServiceProvider).
+    Route::post('password', [AuthController::class, 'changePassword'])->middleware(['auth:sanctum', 'throttle:pos-password']);
 });
 
 // ── Catálogo público (sin auth) ───────────────────────────────────────────────

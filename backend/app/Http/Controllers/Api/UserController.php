@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateUserRequest;
 use App\Http\Resources\UserResource;
 use App\Models\Store;
 use App\Models\User;
+use App\Services\UserAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use App\Support\ModelAudit;
@@ -15,6 +16,11 @@ use Illuminate\Support\Facades\DB;
 
 class UserController extends Controller
 {
+    /** De una cuenta nueva los elige solo un admin; si la crea un gerente, los decide el servidor. */
+    private const ADMIN_ONLY_FIELDS = ['company_id', 'can_view_cost', 'can_edit_catalog', 'can_manage_promos'];
+
+    public function __construct(private readonly UserAccessService $access) {}
+
     /**
      * GET /users/online
      *
@@ -119,31 +125,31 @@ class UserController extends Controller
             }
         }
 
-        $user = DB::transaction(function () use ($request) {
+        $user = DB::transaction(function () use ($request, $authUser) {
             $data = $request->only([
-                'name', 'email', 'password', 'phone', 'address',
-                'company_id', 'store_id', 'active', 'can_view_cost', 'can_edit_catalog', 'can_manage_promos',
+                'name', 'email', 'password', 'phone', 'address', 'store_id', 'active',
+                ...($authUser->isAdminRole() ? self::ADMIN_ONLY_FIELDS : []),
             ]);
 
             // La UI no manda company_id → derivarlo del admin que crea, o de la
             // tienda asignada. Sin esto el usuario nace con company NULL y no
             // puede crear tiendas/bodegas ni ver los settings de la empresa
             // (bug QA 2026-06-10).
-            $data['company_id'] ??= $request->user()?->company_id
+            $data['company_id'] ??= $authUser->company_id
                 ?? ($request->filled('store_id') ? Store::find($request->store_id)?->company_id : null);
 
             // can_view_cost NO se auto-enciende para gerentes (feedback cliente
             // 2026-06-24): nadie ve costos hasta que el admin lo active
             // explícitamente desde Permisos de Precios. Queda en el default de
-            // la columna (false) salvo que se mande explícito en el request.
+            // la columna (false) salvo que un admin lo mande explícito.
 
             // can_manage_promos por ROL (pedido Joel 2026-07-18): gerente nace
             // ON (default del negocio), cajero nace OFF — sin esto el default
             // de la columna (true) dejaba a los cajeros "con permiso" en la UI
-            // de Permisos aunque el rol ya los bloqueara.
-            if (! $request->has('can_manage_promos')) {
-                $data['can_manage_promos'] = $this->roleGrantsPromos($request->input('role_id'));
-            }
+            // de Permisos aunque el rol ya los bloqueara. Nadie da un permiso
+            // que no tiene (2026-12-30): si a quien crea se las quitaron, nace OFF.
+            $data['can_manage_promos'] ??= $authUser->canManagePromos()
+                && $this->roleGrantsPromos($request->input('role_id'));
 
             // Copia encriptada del password para que el admin pueda consultarlo
             // en users settings (el cast 'encrypted' del modelo lo cifra con la
@@ -171,9 +177,15 @@ class UserController extends Controller
 
     /**
      * GET /users/{user}
+     * Misma regla de tienda que el listado (2026-12-29). La propia siempre: son los
+     * datos de GET /auth/me.
      */
-    public function show(User $user): JsonResponse
+    public function show(Request $request, User $user): JsonResponse
     {
+        if (! $request->user()->is($user) && ($resp = $this->storeScopeError($request, $user->store_id))) {
+            return $resp;
+        }
+
         $user->load('store');
 
         return $this->success(new UserResource($user));
@@ -182,22 +194,24 @@ class UserController extends Controller
     /**
      * PUT /users/{user}
      * Actualiza datos. Si se envía password null o vacío, no se modifica.
+     * Si cambia `active` o la contraseña se cierran sus sesiones (UserAccessService).
      */
     public function update(UpdateUserRequest $request, User $user): JsonResponse
     {
-        // RBAC: solo un admin edita a OTROS usuarios. Un no-admin solo puede
-        // tocar su propia cuenta (y sin auto-asignarse tienda/costo/estado).
-        // Antes este endpoint no tenía guard → cualquier token podía cambiar
-        // la contraseña de cualquier usuario (toma de cuenta).
+        // RBAC: cada quien edita su propia cuenta y, además, las que administra
+        // (canManage). Un no-admin solo toca datos básicos: ni tienda, ni permisos,
+        // ni estado, ni contraseña.
         $authUser = $request->user();
         $isAdmin  = $authUser->isAdminRole();
         $isSelf   = (int) $authUser->id === (int) $user->id;
-        // "Gerente" = rol real (no el flag can_view_cost, que un cajero podría
-        // tener) + misma tienda + el target NO es admin (no se toca a un admin).
-        $isManager = $authUser->hasRole(['gerente', 'manager']) && (int) $authUser->store_id === (int) $user->store_id && ! $user->isAdminRole();
 
-        if (! $isAdmin && ! $isSelf && ! $isManager) {
+        if (! $isSelf && ! $this->canManage($authUser, $user)) {
             return $this->error('No autorizado para modificar este usuario.', 403);
+        }
+
+        // Igual que en destroy(): nadie apaga su propia cuenta.
+        if ($isSelf && $request->has('active') && ! $request->boolean('active')) {
+            return $this->error('No puedes desactivar tu propio usuario.', 422);
         }
 
         $fields = $isAdmin
@@ -214,7 +228,11 @@ class UserController extends Controller
         }
 
         $before = ModelAudit::snapshot($user, self::AUDIT_FIELDS);
-        $user->update($data);
+        try {
+            $this->access->update($user, $data, $authUser);
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
         ModelAudit::updated($user, $before, 'user.updated', "Usuario «{$user->name}» editado", 'user', self::AUDIT_FIELDS, $authUser->id, isset($data['password']) ? ['password_changed' => true] : []);
 
         return $this->success(new UserResource($user->fresh('store')), 'Usuario actualizado.');
@@ -222,26 +240,27 @@ class UserController extends Controller
 
     /**
      * DELETE /users/{user}
-     * Soft-delete: desactiva en lugar de borrar.
+     * Soft-delete: desactiva en lugar de borrar y cierra todas sus sesiones.
      */
     public function destroy(User $user): JsonResponse
     {
         $authUser = request()->user();
-        $isAdmin  = $authUser?->hasRole(['admin', 'super_admin', 'owner', 'dueño']);
-        $isSelf   = (int) $authUser?->id === (int) $user->id;
-        $isManager = $authUser?->hasRole(['gerente', 'manager']) && (int) $authUser?->store_id === (int) $user->store_id && ! $user->isAdminRole();
 
-        if (! $isAdmin && ! $isManager) {
+        if (! $this->canManage($authUser, $user)) {
             return $this->error('No autorizado para desactivar este usuario.', 403);
         }
 
         // Proteger: no desactivar al propio usuario (incluso si es admin)
-        if ($isSelf) {
+        if ($authUser->is($user)) {
             return $this->error('No puedes desactivar tu propio usuario.', 422);
         }
 
-        $user->update(['active' => false]);
-        ModelAudit::event('user.deactivated', "Usuario «{$user->name}» desactivado", 'user', $user->id, [], $authUser?->id);
+        try {
+            $this->access->deactivate($user);
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
+        ModelAudit::event('user.deactivated', "Usuario «{$user->name}» desactivado", 'user', $user->id, [], $authUser->id);
 
         return $this->success(null, 'Usuario desactivado.');
     }
@@ -255,6 +274,19 @@ class UserController extends Controller
         $name = DB::table('roles')->where('id', $roleId)->value('name');
 
         return $name !== null && in_array($name, User::ADMIN_ROLES, true);
+    }
+
+    /**
+     * ¿`$authUser` administra la cuenta de `$user` (datos, baja, foto y roles)?
+     * Admin: cualquiera. Gerente (el rol, no el permiso de costos): solo cuentas
+     * NO-admin de SU tienda. Sin tienda no administra a nadie.
+     */
+    private function canManage(User $authUser, User $user): bool
+    {
+        return $authUser->isAdminRole()
+            || ($authUser->hasRole(['gerente', 'manager'])
+                && $authUser->canActOnStore($user->store_id)
+                && ! $user->isAdminRole());
     }
 
     /** ¿El rol concede gestión de promos por default? (gerente/manager o admin). */
@@ -284,14 +316,10 @@ class UserController extends Controller
 
         // Gate (anti-escalada): admin asigna cualquier rol. Un gerente solo
         // cambia el rol de usuarios NO-admin de SU tienda, y NUNCA a admin.
-        $authUser = $request->user();
-        if (! $authUser->isAdminRole()) {
-            $canManage = $authUser->hasRole(['gerente', 'manager'])
-                && $authUser->canActOnStore($user->store_id)
-                && ! $user->isAdminRole();
-            if (! $canManage || $this->roleIsAdmin($request->role_id)) {
-                return $this->error('No autorizado para asignar este rol.', 403);
-            }
+        $authUser    = $request->user();
+        $grantsAdmin = $this->roleIsAdmin($request->role_id);
+        if (! $this->canManage($authUser, $user) || ($grantsAdmin && ! $authUser->isAdminRole())) {
+            return $this->error('No autorizado para asignar este rol.', 403);
         }
 
         // Antes de sincronizar: ¿el rol ACTUAL ya concedía promos? Solo se toca
@@ -301,32 +329,41 @@ class UserController extends Controller
         $rolesBefore   = DB::table('model_has_roles')->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
             ->where('model_type', User::class)->where('model_id', $user->id)->pluck('roles.name')->all();
 
-        DB::transaction(function () use ($request, $user) {
-            DB::table('model_has_roles')
-                ->where('model_type', User::class)
-                ->where('model_id',   $user->id)
-                ->delete();
+        try {
+            DB::transaction(function () use ($request, $user, $grantsAdmin) {
+                if (! $grantsAdmin) {
+                    $this->access->assertNotLastActiveAdmin($user);
+                }
 
-            DB::table('model_has_roles')->insert([
-                'role_id'    => $request->role_id,
-                'model_type' => User::class,
-                'model_id'   => $user->id,
-            ]);
-        });
+                DB::table('model_has_roles')
+                    ->where('model_type', User::class)
+                    ->where('model_id',   $user->id)
+                    ->delete();
+
+                DB::table('model_has_roles')->insert([
+                    'role_id'    => $request->role_id,
+                    'model_type' => User::class,
+                    'model_id'   => $user->id,
+                ]);
+            });
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
 
         // can_view_cost NO se auto-enciende al volverse gerente (feedback
         // cliente 2026-06-24): el admin lo activa explícitamente en Permisos.
 
         // can_manage_promos SÍ se sincroniza por rol (pedido Joel 2026-07-18):
         // promover a gerente lo enciende (default del negocio) y degradar a
-        // cajero lo apaga. Mismo rol re-asignado = sin cambios.
-        $grantsNow = $this->roleGrantsPromos($request->role_id);
-        if ($grantedBefore !== $grantsNow) {
-            $user->update(['can_manage_promos' => $grantsNow]);
+        // cajero lo apaga. Mismo rol re-asignado = sin cambios. Igual que en
+        // store(), quien no maneja promos no las da con el rol (2026-12-30).
+        $roleGrants = $this->roleGrantsPromos($request->role_id);
+        if ($grantedBefore !== $roleGrants) {
+            $user->update(['can_manage_promos' => $roleGrants && $authUser->canManagePromos()]);
         }
         $roleName = (string) DB::table('roles')->where('id', $request->role_id)->value('name');
         ModelAudit::event('user.role_assigned', "Usuario «{$user->name}»: rol {$roleName}", 'user', $user->id, [
-            'from' => $rolesBefore, 'to' => [$roleName], 'can_manage_promos' => $grantsNow,
+            'from' => $rolesBefore, 'to' => [$roleName], 'can_manage_promos' => $user->can_manage_promos,
         ], $authUser->id);
 
         return $this->success(['roles' => $user->fresh()->roles], 'Rol asignado.');
@@ -334,16 +371,33 @@ class UserController extends Controller
 
     /**
      * DELETE /users/{user}/roles/{roleId}
+     * Mismo permiso que asignarlo (2026-12-29).
      */
     public function removeRole(User $user, int $roleId): JsonResponse
     {
+        $authUser = request()->user();
+        if (! $this->canManage($authUser, $user)) {
+            return $this->error('No autorizado para quitar este rol.', 403);
+        }
+
+        try {
+            DB::transaction(function () use ($user, $roleId): void {
+                if ($this->roleIsAdmin($roleId)) {
+                    $this->access->assertNotLastActiveAdmin($user);
+                }
+
+                DB::table('model_has_roles')
+                    ->where('role_id',    $roleId)
+                    ->where('model_type', User::class)
+                    ->where('model_id',   $user->id)
+                    ->delete();
+            });
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
+
         $roleName = (string) DB::table('roles')->where('id', $roleId)->value('name');
-        ModelAudit::event('user.role_removed', "Usuario «{$user->name}»: rol {$roleName} quitado", 'user', $user->id, ['role' => $roleName], request()->user()?->id);
-        DB::table('model_has_roles')
-            ->where('role_id',    $roleId)
-            ->where('model_type', User::class)
-            ->where('model_id',   $user->id)
-            ->delete();
+        ModelAudit::event('user.role_removed', "Usuario «{$user->name}»: rol {$roleName} quitado", 'user', $user->id, ['role' => $roleName], $authUser->id);
 
         // ->fresh() en vez de $user->roles: getRolesAttribute() ahora memoiza
         // por instancia (2026-08-05) — una instancia nueva evita devolver el
@@ -358,17 +412,13 @@ class UserController extends Controller
      * existente (sea upload anterior o URL externa). Validación estricta:
      * solo image/{jpeg,png,webp}, max 3 MB.
      *
-     * Permisos: admin puede editar a cualquiera; cada usuario puede editar
-     * su propia foto (auth->id === user->id).
+     * Permisos: cada usuario cambia su propia foto; la de otros, quien administra
+     * esa cuenta (canManage).
      */
     public function uploadAvatar(Request $request, User $user): JsonResponse
     {
         $authUser = $request->user();
-        $isAdmin  = $authUser?->hasRole(['admin', 'super_admin', 'owner', 'dueño']);
-        $isSelf   = (int) $authUser?->id === (int) $user->id;
-        $isManager = $authUser?->hasRole(['gerente', 'manager']) && (int) $authUser?->store_id === (int) $user->store_id && ! $user->isAdminRole();
-
-        if (! $isAdmin && ! $isSelf && ! $isManager) {
+        if (! $authUser->is($user) && ! $this->canManage($authUser, $user)) {
             return $this->error('Sin permisos para cambiar el avatar de otro usuario.', 403);
         }
 
@@ -409,11 +459,7 @@ class UserController extends Controller
     public function setExternalAvatar(Request $request, User $user): JsonResponse
     {
         $authUser = $request->user();
-        $isAdmin  = $authUser?->hasRole(['admin', 'super_admin', 'owner', 'dueño']);
-        $isSelf   = (int) $authUser?->id === (int) $user->id;
-        $isManager = $authUser?->hasRole(['gerente', 'manager']) && (int) $authUser?->store_id === (int) $user->store_id && ! $user->isAdminRole();
-
-        if (! $isAdmin && ! $isSelf && ! $isManager) {
+        if (! $authUser->is($user) && ! $this->canManage($authUser, $user)) {
             return $this->error('Sin permisos para cambiar el avatar de otro usuario.', 403);
         }
 
@@ -458,11 +504,7 @@ class UserController extends Controller
     public function removeAvatar(Request $request, User $user): JsonResponse
     {
         $authUser = $request->user();
-        $isAdmin  = $authUser?->hasRole(['admin', 'super_admin', 'owner', 'dueño']);
-        $isSelf   = (int) $authUser?->id === (int) $user->id;
-        $isManager = $authUser?->hasRole(['gerente', 'manager']) && (int) $authUser?->store_id === (int) $user->store_id && ! $user->isAdminRole();
-
-        if (! $isAdmin && ! $isSelf && ! $isManager) {
+        if (! $authUser->is($user) && ! $this->canManage($authUser, $user)) {
             return $this->error('Sin permisos para cambiar el avatar de otro usuario.', 403);
         }
 

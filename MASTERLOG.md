@@ -4,6 +4,25 @@
 
 ---
 
+### Sesión 2026-12-30 — Cuentas desactivadas sin acceso y permisos que da solo el administrador (PR #164) — rev tadaima-00217-ned
+
+**Origen:** revisión de cuentas y permisos del POS. Joel pidió publicarla junto con el cambio de sesión del navegador (PR #163), que entró el mismo día un poco antes.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00215-xek`. Sin migraciones y sin variables nuevas. Al regresar, las cuentas, permisos y contraseñas se quedan como estén; solo se pierden estas reglas.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00215-xek=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió:**
+  - **Cuentas desactivadas:** dar de baja a alguien cierra sus sesiones en todos sus equipos y ya no puede entrar: ve «Tu cuenta está desactivada. Habla con tu gerente o con un administrador.». Al reactivarla entra otra vez con su contraseña. Siempre queda al menos un administrador activo y nadie desactiva su propia cuenta. `users.active` se cambia solo con `App\Services\UserAccessService`.
+  - **Permisos:** al crear una cuenta, ver costos, editar catálogo, manejar promos y la empresa los elige el administrador; si la crea un gerente, los decide el servidor. Quien no maneja promos no las da a otra cuenta. La ficha de un usuario sigue la regla de tienda del listado. Crear roles y cambiar sus permisos es del administrador. Quién administra a quién está en un solo lugar, `UserController::canManage()`.
+  - **Contraseñas:** cambiar una contraseña cierra las otras sesiones de esa cuenta; quien cambia la suya sigue dentro en el equipo que usa. 5 intentos por minuto al cambiar la propia.
+  - **Pantalla de Usuarios:** «Usuario Activo» sale bloqueado, con el motivo, cuando quien edita no lo puede cambiar.
+  - Reglas en `AGENTS.md` §5 «Permisos» y `backend/AGENTS.md` §5.
+- **Lo que hoy tiene cada cuenta no cambia:** no hay cambio de datos, y editar una cuenta, volver a guardar su mismo rol o cambiar su contraseña no da ni quita permisos. Comparado contra lo que estaba en producción con 8 tipos de cuenta y 378 acciones del API: las únicas diferencias están en Usuarios y Roles.
+- **Validación:** PHPUnit 1,278 pruebas en SQLite (7 omitidas, las de siempre) y en Postgres local; vitest 1,337 ✓; `check:names` y build OK; `tsc` 444 errores, los mismos que `main`; lint sin avisos nuevos. Navegador en local con el build de producción y cuentas de prueba: baja con dos equipos abiertos, reactivación, contraseña propia y puesta por el administrador, dos pestañas, cambio de cuenta en la misma PC, abrir caja y cobrar una venta. Candidata y dominio, sin iniciar sesión: rutas 200, API sin sesión 401, mismas 30 variables y límites que la revisión anterior, «Nothing to migrate», sirve `index-D1ZIzsb3.js`. Tras activar, las tiendas siguieron con su sesión y sin errores en el registro.
+- **No probado:** una sesión real en prod; la app móvil en un teléfono (se leyó su código: con la sesión cerrada regresa a la entrada).
+- **Ojo:** (1) la caja abierta de alguien que se da de baja no se cierra sola: pídele el corte antes. Si ya pasó: reactívala, que haga su corte y dala de baja otra vez. (2) Un gerente sin promos que haga gerente a alguien: esa cuenta queda sin promos hasta que el administrador las encienda. (3) Una pestaña abierta antes de publicar sigue con la versión anterior hasta recargar.
+- **En prod 2026-12-30 12:20 (Tijuana).**
+
 ### Sesión 2026-12-30 — El caché del navegador es de la cuenta que lo cargó (PR #163) — rev tadaima-00215-xek
 
 **Origen:** las PCs de las tiendas se comparten entre varias personas. Se pidió que, al cerrar sesión o entrar con otra cuenta, el navegador arranque sin datos de la sesión anterior. Joel aprobó publicarlo.

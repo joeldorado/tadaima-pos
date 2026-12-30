@@ -7,6 +7,7 @@ use App\Http\Requests\StoreRoleRequest;
 use App\Http\Resources\RoleResource;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\User;
 use App\Support\ModelAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,9 +27,14 @@ class RoleController extends Controller
     /**
      * POST /roles
      * Body: { name, guard_name? }
+     * Solo admin (2026-12-29).
      */
     public function store(StoreRoleRequest $request): JsonResponse
     {
+        if ($resp = $this->adminOnlyError()) {
+            return $resp;
+        }
+
         $role = Role::create([
             'name'       => $request->name,
             'guard_name' => $request->input('guard_name', 'api'),
@@ -40,12 +46,23 @@ class RoleController extends Controller
 
     /**
      * PUT /roles/{role}
+     * Solo admin (2026-12-29): los permisos salen del NOMBRE del rol. Por lo mismo el
+     * de administrador no se renombra: el sistema se quedaría sin administradores.
      */
     public function update(Request $request, Role $role): JsonResponse
     {
+        if ($resp = $this->adminOnlyError()) {
+            return $resp;
+        }
+
         $request->validate([
             'name' => ['sometimes', 'string', 'max:100', "unique:roles,name,{$role->id}"],
         ]);
+
+        $isAdminName = static fn (string $name): bool => in_array($name, User::ADMIN_ROLES, true);
+        if ($isAdminName($role->name) && ! $isAdminName((string) $request->input('name', $role->name))) {
+            return $this->error('El rol de administrador no se puede renombrar.', 422);
+        }
 
         $before = ModelAudit::snapshot($role, ['name']);
         $role->update($request->only('name'));
@@ -70,9 +87,14 @@ class RoleController extends Controller
     /**
      * POST /roles/{role}/permissions
      * Body: { permissions: [1, 2, 3] }  — reemplaza todos los permisos del rol
+     * Solo admin (2026-12-29).
      */
     public function assignPermissions(Request $request, Role $role): JsonResponse
     {
+        if ($resp = $this->adminOnlyError()) {
+            return $resp;
+        }
+
         $request->validate([
             'permissions'   => ['required', 'array'],
             'permissions.*' => ['integer', 'exists:permissions,id'],

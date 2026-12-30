@@ -3,11 +3,14 @@
 namespace App\Providers;
 
 use App\Models\SalesDraft;
+use App\Models\User;
 use App\Observers\SalesDraftActivityObserver;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -40,6 +43,24 @@ class AppServiceProvider extends ServiceProvider
             ->by($request->ip() . '|' . strtolower((string) $request->input('identifier'))));
         RateLimiter::for('pos-login', fn (Request $request) => Limit::perMinute(10)
             ->by($request->ip() . '|' . strtolower((string) $request->input('email'))));
+
+        // Una cuenta del POS desactivada no pasa aunque le quede un token vivo
+        // (2026-12-29). Sanctum ya cargó al dueño del token: no agrega consultas.
+        // Lo comparten todos los guards de Sanctum y la regla es solo para User:
+        // los clientes de la tienda US (`us`) siguen igual.
+        Sanctum::authenticateAccessTokensUsing(
+            static fn (PersonalAccessToken $token, bool $isValid): bool => $isValid
+                && (! $token->tokenable instanceof User || $token->tokenable->active)
+        );
+
+        // Cambio de la contraseña propia: tope por persona (2026-12-29). Por persona y
+        // no por IP porque en la tienda varios equipos salen por la misma.
+        RateLimiter::for('pos-password', fn (Request $request) => Limit::perMinute(5)
+            ->by('user:' . $request->user()?->id)
+            ->response(fn (Request $request, array $headers) => response()->json([
+                'success' => false,
+                'error'   => 'Demasiados intentos. Espera un minuto y vuelve a probar.',
+            ], 429, $headers)));
 
         // ADR-014: el carrito vive client-side hasta el cobro. Sin drafts en vivo
         // que extender/expirar, este observer queda desactivado. Se mantiene la

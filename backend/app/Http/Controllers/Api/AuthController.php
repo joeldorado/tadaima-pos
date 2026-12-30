@@ -6,21 +6,43 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ChangePasswordRequest;
 use App\Http\Requests\LoginRequest;
 use App\Http\Resources\UserResource;
+use App\Models\User;
+use App\Services\UserAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class AuthController extends Controller
 {
+    public function __construct(private readonly UserAccessService $access) {}
+
     /**
      * POST /auth/login
      *
      * Body: { email, password }
      * Returns: { token, user: { id, name, email, store_id, store, roles } }
+     *
+     * Una cuenta desactivada no entra (2026-12-29). Solo se le avisa a quien puso
+     * bien la contraseña; con la contraseña mala el mensaje es el mismo de siempre,
+     * exista o no la cuenta.
      */
     public function login(LoginRequest $request): JsonResponse
     {
-        if (! Auth::attempt($request->only('email', 'password'))) {
+        $isDeactivated = false;
+        // Laravel llama a la función solo cuando la contraseña ya es correcta.
+        $isLoggedIn = Auth::attemptWhen(
+            $request->only('email', 'password'),
+            function (User $user) use (&$isDeactivated): bool {
+                $isDeactivated = ! $user->active;
+
+                return ! $isDeactivated;
+            },
+        );
+
+        if ($isDeactivated) {
+            return $this->error('Tu cuenta está desactivada. Habla con tu gerente o con un administrador.', 403);
+        }
+        if (! $isLoggedIn) {
             return $this->error('Credenciales incorrectas.', 401);
         }
 
@@ -59,15 +81,16 @@ class AuthController extends Controller
 
     /**
      * POST /auth/password
-     * Cambio de contraseña self-service. Requiere la contraseña actual.
+     * Cambio de contraseña self-service. Requiere la contraseña actual. Cierra sus
+     * otras sesiones y conserva la que está usando (2026-12-29).
      */
     public function changePassword(ChangePasswordRequest $request): JsonResponse
     {
         $user = $request->user();
-        $user->update([
+        $this->access->update($user, [
             'password'     => $request->password,  // cast 'hashed' lo encripta (login)
             'password_enc' => $request->password,  // copia reversible al día para el admin
-        ]);
+        ], $user);
 
         return $this->success(null, 'Contraseña actualizada.');
     }

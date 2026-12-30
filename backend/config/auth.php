@@ -130,4 +130,18 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Tiempo mínimo de un login fallido, en microsegundos (2026-12-29)
+    |--------------------------------------------------------------------------
+    |
+    | Un login fallido tarda por lo menos esto, exista o no la cuenta; el correcto no
+    | espera. Va arriba de lo que tarda bcrypt en revisar una contraseña. No lo subas
+    | de más: mientras espera ocupa un worker y una conexión a la base (AGENTS.md §4,
+    | regla 13).
+    |
+    */
+
+    'timebox_duration' => 600_000,
+
 ];
