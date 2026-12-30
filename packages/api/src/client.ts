@@ -38,7 +38,7 @@ export function setTokenGetter(fn: () => string | null): void {
 let _onUnauthorized: () => void = () => {}
 
 /**
- * Registers a callback invoked on every 401 response.
+ * Registers a callback invoked when the current session gets a 401 response.
  * AuthProvider uses this to clear storage AND set user to null atomically.
  *
  * @example
@@ -46,6 +46,11 @@ let _onUnauthorized: () => void = () => {}
  */
 export function setOnUnauthorized(fn: () => void): void {
   _onUnauthorized = fn
+}
+
+/** Authorization header for a token (null = the request goes without it). */
+function bearer(token: string | null): string | null {
+  return token ? `Bearer ${token}` : null
 }
 
 // ─── Base URL resolution ──────────────────────────────────────────────────────
@@ -78,9 +83,9 @@ function createApiClient(baseURL: string): AxiosInstance {
 
   // ── Request interceptor: inject token + Content-Type ─────────────────────
   instance.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-    const token = _getToken()
-    if (token) {
-      config.headers.set('Authorization', `Bearer ${token}`)
+    const authorization = bearer(_getToken())
+    if (authorization) {
+      config.headers.set('Authorization', authorization)
     }
     config.headers.set('Accept', 'application/json')
     if (config.data instanceof FormData) {
@@ -116,7 +121,10 @@ function createApiClient(baseURL: string): AxiosInstance {
 
       // 401 — token invalid or expired: notify auth layer to clear BOTH
       // storage and React state so the UI reflects the unauthenticated status.
-      if (status === 401) {
+      // Only if it was sent with the current token: a late answer to the previous
+      // account must not close the session that has just started.
+      const sent = error.config?.headers.get('Authorization') ?? null
+      if (status === 401 && sent === bearer(_getToken())) {
         _onUnauthorized()
       }
 

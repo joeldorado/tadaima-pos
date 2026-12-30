@@ -22,6 +22,9 @@ return Application::configure(basePath: dirname(__DIR__))
             before: \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
             prepend: \App\Http\Middleware\ApiBurstGuard::class,
         );
+        // Las PCs de las tiendas se comparten: el navegador no guarda en su disco las
+        // respuestas del API (2026-12-29).
+        $middleware->api(append: [\Illuminate\Http\Middleware\SetCacheHeaders::using('no_store')]);
         // Toca users.last_seen_at en cada request /api/* autenticada (dedupe 30s).
         // Admin/gerente lo lee vía GET /users/online para saber quién está
         // conectado al POS aunque no haya abierto caja todavía.

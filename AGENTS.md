@@ -839,6 +839,28 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     `max_buildable` y `stock_exhibicion` en paquetes).
   - Cuando llegue un `client_error` que solo pasa en algunas PCs y se repite al recargar, piensa primero en
     datos guardados; se reproduce en local quitando el campo de `tadaima-rq-cache` en IndexedDB.
+- **El caché es de la cuenta que lo cargó** (2026-12-30): las PCs de las tiendas se comparten. Al cerrar sesión,
+  con un 401 o al entrar con otra cuenta, los datos del servidor de la persona anterior se tiran (memoria e
+  IndexedDB) antes de pintar la primera pantalla de la siguiente. Recargar con la misma cuenta sigue arrancando
+  con lo guardado.
+  - **Reglas del caché:** `landing/src/lib/sessionCache.ts` (puro, con tests). La copia guardada lleva su cuenta
+    (`owner`), cada sesión tiene su propio persister (lo que quedó en espera al salir ya no se escribe) y las
+    pestañas se avisan por un canal por cuenta (`tadaima-rq-{id}`).
+  - **Conexión:** `AuthProvider` llama `onSessionStart` / `onSessionEnd` ANTES de publicar el usuario y `App.tsx`
+    los une con `sessionCache`. No los pases a un efecto: correrían después de pintar. `packages/auth` no conoce
+    React Query. Si un merge toca `App.tsx`, `persistOptions` se queda en `PERSIST_OPTIONS` (hay prueba).
+  - **Una sesión por navegador** (`packages/auth/src/session.ts`, sin React): el token guardado lo comparten las
+    pestañas, pero cada una manda el suyo (`session.token`). Cerrar sesión en una cierra las demás; entrar con otra
+    cuenta pasa a las demás a esa cuenta. Una que abre sin red pide entrar y no saca a las que ya trabajan. Una
+    pestaña solo borra el token guardado si es el de su sesión, y un 401 solo cuenta si la petición iba con el
+    token actual (`packages/api/src/client.ts`).
+  - **Lo que nunca se escribe en el navegador:** las raíces de `MEMORY_ONLY_ROOTS` (`lib/queryPersist.ts`, hoy
+    `users`). Una consulta nueva con datos delicados de personas se agrega ahí. Además el API responde
+    `Cache-Control: no-store` (`backend/bootstrap/app.php`, `ApiResponsesNotStoredTest`).
+  - **Estado fuera de React Query** con datos del servidor también es de la cuenta: `StoreContext` se reinicia al
+    pintar cuando cambia `user.id`. Un contexto o store nuevo debe hacer lo mismo.
+  - **No se borran:** carrito de Caja, borradores de altas y sus fotos, método de pago favorito, tema y ajustes de
+    la PC.
 
 ---
 

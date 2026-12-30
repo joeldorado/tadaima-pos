@@ -1,5 +1,6 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { defaultShouldDehydrateQuery, type Query, type QueryClient } from "@tanstack/react-query";
 import type { Persister } from "@tanstack/react-query-persist-client";
+import { queryKeys } from "./queryKeys";
 
 /**
  * Reglas del caché de React Query que se guarda en el navegador (IndexedDB).
@@ -23,6 +24,18 @@ export interface PersistOptions {
   maxAge: number;
   /** Versión del build: si la guardada es otra, React Query descarta el caché. */
   buster: string;
+  dehydrateOptions: { shouldDehydrateQuery: (query: Query) => boolean };
+}
+
+/**
+ * Consultas que viven solo en memoria, por la raíz de su llave. `users` trae datos de
+ * las cuentas que solo ve el admin y no deben quedar escritos en una PC compartida.
+ * Una consulta nueva que traiga usuarios debe colgar de esa misma raíz.
+ */
+const MEMORY_ONLY_ROOTS: ReadonlySet<unknown> = new Set([queryKeys.users.all[0]]);
+
+function shouldSaveQuery(query: Query): boolean {
+  return defaultShouldDehydrateQuery(query) && !MEMORY_ONLY_ROOTS.has(query.queryKey[0]);
 }
 
 /** Id del build que corre (lo inyecta `vite.config.ts`; sin él, el de desarrollo). */
@@ -32,7 +45,12 @@ export function currentBuildId(): string {
 
 /** Opciones de `PersistQueryClientProvider`: caché de 24 h, válido solo para este build. */
 export function buildPersistOptions(persister: Persister, buildId: string): PersistOptions {
-  return { persister, maxAge: PERSIST_MAX_AGE_MS, buster: buildId };
+  return {
+    persister,
+    maxAge: PERSIST_MAX_AGE_MS,
+    buster: buildId,
+    dehydrateOptions: { shouldDehydrateQuery: shouldSaveQuery },
+  };
 }
 
 /**

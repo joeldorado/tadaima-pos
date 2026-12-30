@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { useAuth } from '@tadaima/auth'
 import { getStores, getProducts } from '@tadaima/api'
 import type { Store } from '@tadaima/api'
@@ -25,11 +25,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }): Reac
   const [isLoading, setIsLoading] = useState(false)
   const [productCount, setProductCount] = useState(0)
 
+  // Las tiendas y la tienda activa son de la cuenta que las cargó. Si entra otra (o
+  // nadie) se tiran aquí, al pintar, y no en un efecto: el efecto corre después y
+  // alcanzaría a salir la tienda de la persona anterior.
+  const userId = user?.id
+  const [loadedFor, setLoadedFor] = useState(userId)
+  if (loadedFor !== userId) {
+    setLoadedFor(userId)
+    setStores([])
+    setActiveStore(null)
+    setProductCount(0)
+    setIsLoading(false)
+  }
+  // Para ignorar una respuesta que llega cuando ya está otra cuenta. Es layout effect
+  // para que el cambio valga desde que se pinta, sin un hueco en medio.
+  const currentUserId = useRef(userId)
+  useLayoutEffect(() => { currentUserId.current = userId }, [userId])
+
   const fetchStores = useCallback(async () => {
     if (!user) return
     setIsLoading(true)
     try {
       const list = await getStores({ active: true })
+      if (currentUserId.current !== user.id) return
       const adminRoles = ['admin', 'super_admin', 'owner', 'dueño']
       const userIsAdmin = user.roles?.some(r => adminRoles.includes(r.toLowerCase()))
       // Hardening 2026-06-10 (plan QA): un gerente/cajero SIN tienda asignada
@@ -49,7 +67,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }): Reac
     } catch {
       // Silently fail
     } finally {
-      setIsLoading(false)
+      if (currentUserId.current === user.id) setIsLoading(false)
     }
   }, [user?.id])
 
@@ -57,7 +75,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }): Reac
     if (!user) return
     try {
       const paginated = await getProducts()
-      setProductCount(paginated.total)
+      if (currentUserId.current === user.id) setProductCount(paginated.total)
     } catch {
       // Silently fail
     }
@@ -65,12 +83,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }): Reac
 
   // Initial load
   useEffect(() => {
-    if (!user) {
-      setStores([])
-      setActiveStore(null)
-      setProductCount(0)
-      return
-    }
+    if (!user) return
     void fetchStores()
     void fetchProductCount()
   }, [user?.id])
