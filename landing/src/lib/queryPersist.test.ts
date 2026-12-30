@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver, dehydrate } from "@tanstack/react-query";
 import {
   persistQueryClientRestore,
+  persistQueryClientSave,
   type PersistedClient,
   type Persister,
 } from "@tanstack/react-query-persist-client";
+import { queryKeys } from "./queryKeys";
 import { PERSIST_MAX_AGE_MS, buildPersistOptions, dropPersistedCache } from "./queryPersist";
 
 const BUNDLES_KEY = ["bundles", "list"];
@@ -34,7 +36,7 @@ describe("buildPersistOptions", () => {
 
     const options = buildPersistOptions(persister, "build-b");
 
-    expect(options).toEqual({ persister, maxAge: PERSIST_MAX_AGE_MS, buster: "build-b" });
+    expect(options).toMatchObject({ persister, maxAge: PERSIST_MAX_AGE_MS, buster: "build-b" });
     expect(PERSIST_MAX_AGE_MS).toBe(24 * 60 * 60_000);
   });
 
@@ -68,6 +70,32 @@ describe("buildPersistOptions", () => {
 
     expect(queryClient.getQueryData(BUNDLES_KEY)).toBeUndefined();
     expect(persister.removed).toBe(1);
+  });
+
+  it("nunca guarda las consultas de usuarios; siguen en memoria mientras dura la sesión", async () => {
+    const persister = memoryPersister();
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(queryKeys.users.list(), [{ id: 1, password_plain: "dato-privado" }]);
+    queryClient.setQueryData([...queryKeys.users.list(), {}], [{ id: 1, password_plain: "dato-privado" }]);
+    queryClient.setQueryData(BUNDLES_KEY, { data: [] });
+
+    await persistQueryClientSave({ queryClient, ...buildPersistOptions(persister, "build-b") });
+
+    const saved = JSON.stringify(persister.stored);
+    expect(saved).not.toContain("dato-privado");
+    expect(persister.stored?.clientState.queries.map(query => query.queryKey)).toEqual([BUNDLES_KEY]);
+    expect(queryClient.getQueryData(queryKeys.users.list())).toBeDefined();
+  });
+
+  it("sigue sin guardar las consultas que fallaron o no han terminado", async () => {
+    const persister = memoryPersister();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(BUNDLES_KEY, { data: [] });
+    await queryClient.prefetchQuery({ queryKey: ["stores"], queryFn: () => Promise.reject(new Error("sin red")) });
+
+    await persistQueryClientSave({ queryClient, ...buildPersistOptions(persister, "build-b") });
+
+    expect(persister.stored?.clientState.queries.map(query => query.queryKey)).toEqual([BUNDLES_KEY]);
   });
 });
 

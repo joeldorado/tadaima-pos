@@ -6,7 +6,7 @@ import { StoreProvider } from '@/contexts/StoreContext'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { router } from '@/router'
 import { localStorageTokenStorage } from '@/lib/tokenStorage'
-import { queryClient, queryPersister } from '@/lib/queryClient'
+import { queryClient, queryPersister, sessionCache } from '@/lib/queryClient'
 import { buildPersistOptions, currentBuildId } from '@/lib/queryPersist'
 import { AppToaster } from '@/components/AppToaster'
 import { CrashScreen } from '@/components/CrashScreen'
@@ -33,7 +33,11 @@ function App(): React.JSX.Element {
         persistOptions={PERSIST_OPTIONS}
       >
         <ThemeProvider>
-          <AuthProvider storage={localStorageTokenStorage}>
+          <AuthProvider
+            storage={localStorageTokenStorage}
+            onSessionStart={user => { sessionCache.start(user.id) }}
+            onSessionEnd={sessionCache.end}
+          >
             <StoreProvider>
               <RouterProvider router={router} />
               <AppToaster />

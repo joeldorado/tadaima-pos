@@ -11,6 +11,11 @@ export interface TokenStorage {
   get(): string | null
   set(token: string): void
   clear(): void
+  /**
+   * Avisa cuando el token pudo cambiar fuera de esta pestaña (otra lo comparte).
+   * Regresa cómo dejar de escuchar. Opcional: sin él, cada pestaña sigue por su cuenta.
+   */
+  subscribe?(onChange: () => void): () => void
 }
 
 // ─── AuthContext shape ────────────────────────────────────────────────────────
