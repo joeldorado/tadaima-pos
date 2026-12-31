@@ -257,7 +257,7 @@ al dar de alta una tienda (y existe la migración de backfill
 | Método | Path | Notas |
 |---|---|---|
 | GET | `/pre-sale-catalogs` · POST `/pre-sale-catalogs` | Listar / crear |
-| GET | `/pre-sale-catalogs/{id}` · PATCH `/pre-sale-catalogs/{id}` | Ver / editar |
+| GET | `/pre-sale-catalogs/{id}` · PATCH `/pre-sale-catalogs/{id}` | Ver / editar. `cost` y `margin_percent` llegan en null a quien no tiene `can_view_cost` (`has_real_cost` dice si hay costo); en el PATCH, un `cost` / `margin_percent` null o 0 de ese usuario se ignora (2026-12-30: no borra lo que no ve), un monto mayor a 0 sí se guarda |
 | GET | `/pre-sale-catalogs/{id}/customer-usage` | `?customer_id=&store_id=` → `{ limit, used, remaining }` del cliente (identidad amplia) **en esa tienda** (2026-11-18, regla de Pier; ver `../AGENTS.md` §5). Sin `store_id` usa la tienda del usuario; tienda ajena → 403 |
 | PATCH | `/pre-sale-catalogs/{id}/status` | Cambiar estado. `cancelled` pasa por `PreSaleCatalogCancellationService` (2026-10-09): cancela los folios abiertos en transacción, log por folio + `system_logs` (`pre_sale_catalog.cancelled`); body opcional `expected: {to_cancel, with_money}` → 422 si entraron folios/cobros desde la vista previa. Los anticipos cobrados NO bloquean (decisión Joel): se avisa que no se devuelven |
 | GET | `/pre-sale-catalogs/{id}/cancel-preview` | **Vista previa de "Cancelar catálogo".** Folios por estado, cuántos tienen dinero / tarjeta / artículos de otros catálogos, anticipos cobrados (efectivo/tarjeta), por cobrar, tiendas afectadas (la del gerente primero), unidades, `warnings`, `blockers` y `counts` |

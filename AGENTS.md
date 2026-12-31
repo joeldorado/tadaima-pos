@@ -532,6 +532,14 @@ React Native). En este repo la carpeta `pos-app/` está en `.gitignore`.
     `Controller::presalePickupStoreError` → 422 `PRESALE_ORDER_WRONG_STORE`. Cajero y gerente ya
     estaban limitados a su tienda (403). Revertir entregas, cancelar y abonar no cambian.
 - No se entrega/liquida una partida sin **costo real** capturado.
+  - **Editar un catálogo sin permiso de costos no borra el costo (2026-12-30, caso OP-18 wave 2 en Centro).** El
+    servidor manda `cost: null` a quien no tiene `can_view_cost`; el modal regresaba ese vacío al guardar cualquier
+    otro cambio (la fecha de llegada), se borraba el costo del catálogo y de sus folios abiertos y Caja decía «Falta
+    el costo del producto». Ahora `PreSaleCatalogsController::update` ignora `cost` / `margin_percent` vacíos o en 0
+    de quien no ve costos (si teclea un monto, sí se guarda, como siempre) y el modal solo manda el costo si se tocó
+    (`landing/src/lib/presaleCatalogCost.ts`). Quien sí ve costos lo puede quitar a propósito. Regla general: un
+    dato que el Resource oculta llega vacío a la pantalla; nunca lo regreses al guardar. Productos y Tomos no
+    tienen el problema porque su Resource omite la llave (`when()`) en vez de mandarla en null.
 - Las preventas no tocan el stock de Exhibición/Bodega.
 - **Cancelar catálogo (2026-10-09):** NO existe "eliminar catálogo"; cancelar cancela TODOS sus
   folios abiertos (pending/ready). Pasa por `PreSaleCatalogCancellationService`: vista previa
