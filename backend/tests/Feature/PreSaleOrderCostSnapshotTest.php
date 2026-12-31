@@ -294,17 +294,76 @@ class PreSaleOrderCostSnapshotTest extends TestCase
             'Costo 0 se trata igual que sin costo: NO debe pasar a llegado');
     }
 
-    public function test_has_real_cost_flag_visible_without_cost_permission(): void
-    {
-        // Un gerente SIN can_view_cost recibe cost=null aunque el catálogo sí lo
-        // tenga. has_real_cost debe seguir diciendo la verdad, o la UI marcaría
-        // "falta el costo" en falso y le bloquearía marcar llegado.
-        $catalog = $this->makeCatalog(['product_id' => null, 'cost' => 300.00]);
+    // ── Editar sin permiso de costos no borra el costo (2026-12-30) ──────────
 
+    /**
+     * Caso real: OP-18 Wave 2 en Centro. El gerente sin permiso recibe `cost: null`,
+     * cambió solo la fecha de llegada y el formulario regresó ese null: el costo se
+     * borró del catálogo y de sus folios, y Caja ya no dejó cobrarlos.
+     */
+    public function test_editing_without_cost_permission_keeps_the_cost(): void
+    {
+        foreach ([null, 0] as $enviado) {
+            $catalog = $this->makeCatalog(['product_id' => null, 'cost' => 500.00, 'margin_percent' => 30]);
+            $order   = $this->readyOrder($catalog);
+
+            $this->actingAs($this->gerente())
+                ->patchJson("/api/v1/pre-sale-catalogs/{$catalog->id}", [
+                    'product_name'   => $catalog->product_name,
+                    'price_1'        => 200.00,
+                    'cost'           => $enviado,
+                    'margin_percent' => $enviado,
+                    'arrival_date'   => '2026-12-30',
+                ])
+                ->assertOk()
+                ->assertJsonPath('data.arrival_date', '2026-12-30') // lo demás sí se guarda
+                ->assertJsonPath('data.cost', null)                 // el monto sigue oculto
+                ->assertJsonPath('data.has_real_cost', true);
+
+            $this->assertSame(500.00, (float) $catalog->fresh()->cost, 'El costo del catálogo no se borra');
+            $this->assertSame(30.0, (float) $catalog->fresh()->margin_percent, 'El margen tampoco');
+            $this->assertSame(500.00, (float) $order->items()->first()->cost, 'Ni el de sus folios abiertos');
+
+            $this->service->liquidate($order, $this->user->id);
+            $this->assertSame(PreSaleOrder::STATUS_DELIVERED, $order->fresh()->status);
+        }
+    }
+
+    public function test_manager_without_cost_permission_can_still_capture_a_missing_cost(): void
+    {
+        // Como siempre: no ve el monto, pero si teclea uno se guarda.
+        $catalog = $this->makeCatalog(['product_id' => null, 'cost' => null]);
+        $order   = $this->makeOrder($catalog);
+
+        $this->actingAs($this->gerente())
+            ->patchJson("/api/v1/pre-sale-catalogs/{$catalog->id}", ['cost' => 250.00])
+            ->assertOk();
+
+        $this->assertSame(250.00, (float) $catalog->fresh()->cost);
+        $this->assertSame(250.00, (float) $order->items()->first()->cost);
+    }
+
+    public function test_user_with_cost_permission_can_clear_the_cost(): void
+    {
+        foreach ([$this->admin(), $this->gerente(canViewCost: true)] as $user) {
+            $catalog = $this->makeCatalog(['product_id' => null, 'cost' => 300.00]);
+
+            $this->actingAs($user)
+                ->patchJson("/api/v1/pre-sale-catalogs/{$catalog->id}", ['cost' => null])
+                ->assertOk()
+                ->assertJsonPath('data.has_real_cost', false);
+
+            $this->assertNull($catalog->fresh()->cost, 'Quien ve el costo sí lo puede quitar a propósito');
+        }
+    }
+
+    /** Gerente de la tienda; por default SIN permiso de ver costos (el caso de Caja Centro). */
+    private function gerente(bool $canViewCost = false): User
+    {
         $gerente = User::create([
             'name' => 'Gerente', 'email' => 'g' . uniqid() . '@t.com', 'password' => bcrypt('x'),
             'company_id' => $this->store->company_id, 'store_id' => $this->store->id,
-            'can_view_cost' => false,
+            'can_view_cost' => $canViewCost,
         ]);
         $roleId = \DB::table('roles')->where('name', 'gerente')->value('id')
             ?? \DB::table('roles')->insertGetId([
@@ -314,6 +373,18 @@ class PreSaleOrderCostSnapshotTest extends TestCase
         \DB::table('model_has_roles')->insert([
             'role_id' => $roleId, 'model_type' => User::class, 'model_id' => $gerente->id,
         ]);
+
+        return $gerente;
+    }
+
+    public function test_has_real_cost_flag_visible_without_cost_permission(): void
+    {
+        // Un gerente SIN can_view_cost recibe cost=null aunque el catálogo sí lo
+        // tenga. has_real_cost debe seguir diciendo la verdad, o la UI marcaría
+        // "falta el costo" en falso y le bloquearía marcar llegado.
+        $catalog = $this->makeCatalog(['product_id' => null, 'cost' => 300.00]);
+
+        $gerente = $this->gerente();
 
         $this->actingAs($gerente)
             ->getJson("/api/v1/pre-sale-catalogs/{$catalog->id}")

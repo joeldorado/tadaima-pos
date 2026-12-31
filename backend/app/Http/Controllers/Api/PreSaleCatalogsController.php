@@ -214,6 +214,18 @@ class PreSaleCatalogsController extends Controller
         if (in_array($catalog->status, [PreSaleCatalog::STATUS_ARRIVED, PreSaleCatalog::STATUS_CLOSED, PreSaleCatalog::STATUS_CANCELLED])) {
             unset($data['preorder_limit'], $data['limit_per_customer'], $data['store_limits']);
         }
+        // Quien no puede ver costos recibe `cost` y `margin_percent` en null (Resource)
+        // y el formulario los regresa vacíos al guardar cualquier otro cambio. Ese vacío
+        // significa «no lo veo», no «bórralo» (2026-12-30: así se quedó sin costo una
+        // preventa ya llegada y Caja no dejó cobrar sus folios). Si teclea un monto, sí
+        // se guarda. Va aquí y no solo en la web: hay PCs con la versión anterior abierta.
+        if (! $request->user()->canViewCost()) {
+            foreach (['cost', 'margin_percent'] as $hidden) {
+                if ((float) ($data[$hidden] ?? 0) <= 0) {
+                    unset($data[$hidden]);
+                }
+            }
+        }
         $storeLimits = $data['store_limits'] ?? null;
         unset($data['store_limits']);
         $costChanged = array_key_exists('cost', $data)

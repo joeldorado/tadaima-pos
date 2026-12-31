@@ -8,6 +8,7 @@ import { SingleDatePicker } from "@/components/ui/SingleDatePicker";
 import { useFormDraft, draftKeyFor, isEmptyDraft } from "@/hooks/useFormDraft";
 import { useAuth } from "@tadaima/auth";
 import { saveDraftFiles, loadDraftFiles, clearDraftFiles } from "@/lib/draftFiles";
+import { costFieldPlaceholder, costPayload, initialCostInput } from "@/lib/presaleCatalogCost";
 
 interface Props {
   onClose: () => void;
@@ -182,7 +183,7 @@ export function NewPreSaleCatalogModal({ onClose, onSuccess, catalog, restricted
       setPickupDate(suggested);
     }
   };
-  const [cost, setCost]               = useState(catalog?.cost != null ? String(catalog.cost) : (draft?.cost ?? ""));
+  const [cost, setCost]               = useState(catalog ? initialCostInput(catalog) : (draft?.cost ?? ""));
   const [publishNow, setPublishNow]   = useState(() => (!isEdit ? (draft?.publishNow ?? false) : false));
 
   // Imagen: file pendiente de subir (después de save), preview del file, o URL existente del catálogo.
@@ -346,7 +347,8 @@ export function NewPreSaleCatalogModal({ onClose, onSuccess, catalog, restricted
         product_name:    name.trim(),
         category_id:     categoryId !== "" ? Number(categoryId) : null,
         supplier_id:     supplierId !== "" ? Number(supplierId) : null,
-        cost:            cost ? Number(cost) : null,
+        // Al editar solo viaja si se tocó: quien no ve costos tiene el campo vacío.
+        ...costPayload(cost, catalog ? initialCostInput(catalog) : null),
         price_1:         Number(price1),
         price_2:         price2 ? Number(price2) : null,
         price_3:         price3 ? Number(price3) : null,
@@ -689,7 +691,7 @@ export function NewPreSaleCatalogModal({ onClose, onSuccess, catalog, restricted
                   <input
                     type="number" min="0" step="0.01"
                     value={cost} onChange={e => setCost(e.target.value)}
-                    placeholder="Costo real del producto"
+                    placeholder={costFieldPlaceholder(catalog)}
                     style={{ ...inputStyle, paddingLeft: 26 }}
                   />
                 </div>
