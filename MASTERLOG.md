@@ -4,6 +4,22 @@
 
 ---
 
+### Sesión 2026-12-30 — Editar una preventa sin permiso de costos ya no borra el costo (PR #165) — rev tadaima-00219-zer
+
+**Origen:** la tienda no podía cobrar la preventa Booster Box OP-18 wave 2 aunque ya estaba en «Llegó». Al cambiar la fecha de llegada desde una cuenta que no ve costos se borró el costo del catálogo y de sus 4 folios, y Caja no entrega una pieza sin costo real. Joel pidió corregirlo y publicarlo.
+
+> **PUNTO DE ROLLBACK:** revisión `tadaima-00217-ned`. Sin migraciones y sin variables nuevas. Al regresar, editar un catálogo sin permiso de costos vuelve a borrar el costo.
+> `gcloud run services update-traffic tadaima --to-revisions tadaima-00217-ned=100 --project tadaimapos --region us-east1`
+
+- **Qué cambió:**
+  - `backend`: `PATCH /pre-sale-catalogs/{id}` ignora `cost` y `margin_percent` vacíos o en 0 de quien no ve costos. Un monto capturado sí se guarda, como siempre. Protege también a las PCs con la versión anterior abierta y a la app móvil.
+  - `landing`: al editar, el costo solo viaja si se tocó (`lib/presaleCatalogCost.ts`). A quien no lo ve, el campo le dice «Ya capturado. Vacío no lo cambia».
+  - Quien sí ve costos lo puede quitar a propósito, igual que antes. Regla en `AGENTS.md` §5 «Preventas».
+- **Validación:** PHPUnit 1,281 pruebas en SQLite (7 omitidas, las de siempre; sin cambios de SQL); vitest 1,345 ✓; `check:names` y build OK; `tsc` 444 errores y lint, los mismos que `main`. App en local con un gerente sin permiso de costos: «Producto llegó», cambiar la fecha y guardar; el costo se queda y los folios siguen listos. Candidata y dominio, sin iniciar sesión: rutas 200, API sin sesión 401, mismas 30 variables y límites que la revisión anterior, «Nothing to migrate», sirve `index-PLhZKLXt.js`.
+- **No probado:** una sesión real en prod; el cobro desde Caja (lo cubre la prueba automática); la app móvil en un teléfono.
+- **Ojo:** no recupera costos ya borrados. Al publicar, los folios PREV-00171, 00172, 00174 y 00175 siguen sin poder cobrarse hasta que alguien con permiso de costos lo capture en Preventas → Catálogos → Editar → Precios. «Booster Box OP-18» (PREV-00168, 00169 y 00170) nunca ha tenido costo: hay que capturarlo antes de marcar «Llegó».
+- **En prod 2026-12-30 19:29 (Tijuana).**
+
 ### Sesión 2026-12-30 — Cuentas desactivadas sin acceso y permisos que da solo el administrador (PR #164) — rev tadaima-00217-ned
 
 **Origen:** revisión de cuentas y permisos del POS. Joel pidió publicarla junto con el cambio de sesión del navegador (PR #163), que entró el mismo día un poco antes.
