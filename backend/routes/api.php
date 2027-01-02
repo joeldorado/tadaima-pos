@@ -43,6 +43,7 @@ use App\Http\Controllers\Api\UsCustomerAuthController;
 use App\Http\Controllers\Api\UsLeadController;
 use App\Http\Controllers\Api\UsListingController;
 use App\Http\Controllers\Api\UsOrderController;
+use App\Http\Controllers\Api\TarjetaTadaimaController;
 use App\Http\Controllers\Api\WarehouseController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Middleware\ApiBurstGuard;
@@ -282,6 +283,35 @@ Route::middleware([ApiBurstGuard::class, 'auth:sanctum', ThrottleApi::class . ':
     Route::get('external/card/{code}',  [ExternalCardController::class, 'lookup']);
     Route::get('external/customers',    [ExternalCardController::class, 'search']);
     Route::post('external/customer',    [ExternalCardController::class, 'register']);
+
+    // ── Tarjeta Tadaima (módulo de socios/lealtad) ─────────────────────────
+    Route::get('tarjeta-tadaima/socios',                    [TarjetaTadaimaController::class, 'sociosList']);
+    Route::post('tarjeta-tadaima/socios',                   [TarjetaTadaimaController::class, 'sociosCreate']);
+    Route::get('tarjeta-tadaima/socios/by-code/{code}',     [TarjetaTadaimaController::class, 'socioByCode']);
+    Route::get('tarjeta-tadaima/socios/{id}',               [TarjetaTadaimaController::class, 'socioProfile']);
+    Route::put('tarjeta-tadaima/socios/{id}',               [TarjetaTadaimaController::class, 'sociosUpdate']);
+    Route::get('tarjeta-tadaima/sucursales',                [TarjetaTadaimaController::class, 'sucursales']);
+    Route::post('tarjeta-tadaima/socios/{id}/membresia',    [TarjetaTadaimaController::class, 'procesarMembresia']);
+    Route::post('tarjeta-tadaima/socios/{id}/canjear-codigo', [TarjetaTadaimaController::class, 'canjearCodigo']);
+
+    // Tarjeta Tadaima — Banners (solo admin)
+    Route::get('tarjeta-tadaima/banners',              [TarjetaTadaimaController::class, 'bannersList']);
+    Route::post('tarjeta-tadaima/banners',             [TarjetaTadaimaController::class, 'bannersCreate']);
+    Route::post('tarjeta-tadaima/banners/{id}',        [TarjetaTadaimaController::class, 'bannersUpdate']);
+    Route::delete('tarjeta-tadaima/banners/{id}',      [TarjetaTadaimaController::class, 'bannersDelete']);
+
+    // Tarjeta Tadaima — Staff (solo admin)
+    Route::get('tarjeta-tadaima/staff',                      [TarjetaTadaimaController::class, 'staffList']);
+    Route::post('tarjeta-tadaima/staff',                     [TarjetaTadaimaController::class, 'staffCreate']);
+    Route::put('tarjeta-tadaima/staff/{id}',                 [TarjetaTadaimaController::class, 'staffUpdate']);
+    Route::post('tarjeta-tadaima/staff/{id}/reset-password', [TarjetaTadaimaController::class, 'staffResetPassword']);
+
+    // Tarjeta Tadaima — Notificaciones (solo admin)
+    Route::get('tarjeta-tadaima/notificaciones',              [TarjetaTadaimaController::class, 'notificacionesList']);
+    Route::post('tarjeta-tadaima/notificaciones',             [TarjetaTadaimaController::class, 'notificacionesCreate']);
+    Route::post('tarjeta-tadaima/notificaciones/{id}',        [TarjetaTadaimaController::class, 'notificacionesUpdate']);
+    Route::delete('tarjeta-tadaima/notificaciones/{id}',      [TarjetaTadaimaController::class, 'notificacionesDelete']);
+    Route::post('tarjeta-tadaima/notificaciones/{id}/send',   [TarjetaTadaimaController::class, 'notificacionesSend']);
 
     // ── Notifications ─────────────────────────────────────────────────────────
     // Stock en vivo (Supabase Realtime, 2026-12-03): credenciales del canal de su tienda.

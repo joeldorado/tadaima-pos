@@ -8,7 +8,7 @@ import {
   Users, Receipt, UserCircle2, ClipboardList, ArrowLeftRight, ShoppingBasket, BarChart2,
   Settings, Sun, Moon, PackageSearch, Wallet, KeyRound,
   ChevronDown, ChevronRight, PanelLeftClose, TriangleAlert, TicketPercent, BookOpen,
-  HelpCircle, Play, Globe, Boxes, TrendingUp,
+  HelpCircle, Play, Globe, Boxes, TrendingUp, CreditCard,
 } from "lucide-react";
 import { NotificationBadge } from "@/components/notifications/NotificationBadge";
 import { RefreshDataButton } from "@/components/layout/RefreshDataButton";
@@ -91,6 +91,7 @@ const NAV_TREE: NavEntry[] = [
   // tienda US en dólares. page "admin" solo existe en NAV_BY_ROLE.admin →
   // la entrada es invisible para gerente/cajero.
   { to: "/tadaima-us", label: "TadaimaUS", icon: Globe, page: "admin" },
+  { to: "/tarjeta-tadaima", label: "Tarjeta Tadaima", icon: CreditCard, page: "admin" },
 ];
 
 const NAV_BY_ROLE: Record<string, PageKey[]> = {

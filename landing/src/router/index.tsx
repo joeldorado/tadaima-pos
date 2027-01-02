@@ -27,6 +27,7 @@ import { PromosPage } from '@/pages/PromosPage'
 import { BundlesPage } from '@/pages/BundlesPage'
 import { DocsPage } from '@/pages/DocsPage'
 import { TadaimaUsPage } from '@/pages/TadaimaUsPage'
+import TarjetaTadaimaPage from '@/pages/TarjetaTadaimaPage'
 import { EstadisticaPage } from '@/pages/EstadisticaPage'
 
 function IndexPage() {
@@ -98,6 +99,7 @@ const appRoutes: RouteObject[] = [
       // TadaimaUS: módulo admin de la tienda US (misma implementación que el
       // tab de AdminPage, con página y entrada de menú propias — solo admin).
       { path: 'tadaima-us', element: <ProtectedRoute requiresPage="admin"><TadaimaUsPage /></ProtectedRoute> },
+      { path: 'tarjeta-tadaima', element: <ProtectedRoute requiresPage="admin"><TarjetaTadaimaPage /></ProtectedRoute> },
       { path: 'layaways',  Component: LayawaysPage },
       { path: 'documentacion', element: <ProtectedRoute requiresPage="docs"><DocsPage /></ProtectedRoute> },
       // Walkthrough QA para demos al cliente. Admin only (gate adicional
